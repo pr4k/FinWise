@@ -4458,6 +4458,12 @@ async fn ledger_exposes_starting_balance_calculation_for_check_comparison() {
     let check = client.call("POST", &format!("accounts/{account_id}/balance-checks"), json!({"amount":"950.00","basis":"posted","as_of":"2026-09-30T23:59:00+05:30","timezone":"Asia/Kolkata"}), Some("check-gap"), Some(1)).await;
     assert_eq!(check.0, StatusCode::CREATED, "{}", check.1);
     assert_eq!(check.1["variance"], "50.00");
+    let after_check = client.call("GET", &format!("accounts/{account_id}/balance-at?as_of=2026-10-01T00%3A00%3A00%2B05%3A30"), json!({}), None, None).await;
+    assert_eq!(after_check.1["amount"], "950.00");
+    assert_eq!(after_check.1["calculated_from_start"], "900.00");
+    assert_eq!(after_check.1["movements_from_start"], "-100.00");
+    let checks = client.call("GET", &format!("accounts/{account_id}/balance-checks"), json!({}), None, None).await;
+    assert_eq!(checks.1["data"][0]["current_signed_movements"], "-100.00");
     let ledger = client
         .call(
             "GET",

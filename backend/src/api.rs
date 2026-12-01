@@ -1295,7 +1295,12 @@ pub(crate) async fn route(
             let at = q
                 .get("as_of")
                 .ok_or_else(|| ApiError::invalid("as_of is required."))?;
-            ok(balances::derived(db, p, &account, balances::timestamp(at)?).await?)
+            let at = balances::timestamp(at)?;
+            let mut value = balances::derived(db, p, &account, at).await?;
+            let from_start = balances::project(db, p, &account, at).await?;
+            value["calculated_from_start"] = from_start["amount"].clone();
+            value["movements_from_start"] = from_start["signed_movements"].clone();
+            ok(value)
         }
         ("GET", ["accounts", id, "ledger"]) => {
             allowed_query(q, &["from", "to", "cursor", "limit"])?;

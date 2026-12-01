@@ -140,6 +140,8 @@
     const filters=workspace.querySelector('.ledger-filter-disclosure');
     if(filters)filters.open=true;
     workspace.className='panel standalone reference-ledger';
+    const periodButton=workspace.querySelector('[data-action="transaction-period"]');
+    periodButton?.remove();
     workspace.querySelector('.ledger-heading')?.remove();
     workspace.querySelector('.ledger-mobile-toolbar')?.remove();
     workspace.querySelector('.ledger-caption')?.remove();
@@ -155,7 +157,6 @@
       filterBox.before(primary);
       const advanced=document.createElement('details');advanced.className='reference-advanced-filters';advanced.innerHTML='<summary>More filters & actions</summary>';filterBox.before(advanced);advanced.append(filterBox);
     }
-    const periodButton=fragment.querySelector('[data-action="transaction-period"]');
     if(periodButton)workspace.querySelector('.tx-workspace-head .cm-actions').append(periodButton);
     return template('<div class="transaction-page">'+serialize(workspace)+serialize(fragment.querySelector('#bulk-scope-panel'))+'</div>');
   }
@@ -234,7 +235,7 @@
   let transactionRecords=new Map();
   const transactionDateFormat=new Intl.DateTimeFormat('en',{day:'numeric',month:'short',timeZone:'UTC'});
   function transactionDetail(t) {
-    const accountDetails=t.movements.map(m=>{const row=state.ledgerBalances.get(`${m.account_id}:${t.id}`);return `<div class="tx-effect-row"><div class="tx-effect-copy"><strong>${h(accountName(m.account_id))}</strong><small>${row?h(balanceLabel(row)):'Balance unknown'}</small></div><div class="tx-effect-value"><b>${money(m.amount,t.currency)}</b><small>Balance after <span>${money(row?.balance_after,t.currency)}</span></small></div></div>`;}).join('');
+    const accountDetails=t.movements.map(m=>{const row=state.ledgerBalances.get(`${m.account_id}:${t.id}`);return `<div class="tx-effect-row"><div class="tx-effect-copy"><strong>${h(accountName(m.account_id))}</strong><small>${row?h(balanceLabel(row)):'Balance unknown'}</small></div><div class="tx-effect-value"><b>${money(m.amount,t.currency)}</b><small>${row?.same_time_count>1?`Balance after ${h(row.same_time_count)} entries at the same time`:'Balance after'} <span>${money(row?.balance_after,t.currency)}</span></small></div></div>`;}).join('');
     const allocations=t.allocations.map(a=>`<div class="tx-effect-row"><div class="tx-effect-copy"><strong>${h(categoryName(a.category_id))}</strong><small>${h(a.scope)} · ${h(a.transaction_type||t.event_type)}</small></div><div class="tx-effect-value"><b>${money(a.amount,t.currency)}</b></div></div>`).join('');
     return `<div class="tx-impact-grid"><section aria-label="Account movements"><h4>Account movements</h4>${accountDetails}</section><section aria-label="Allocations"><h4>Allocations</h4>${allocations||'<p class="tx-allocation-note">No spending allocation. This movement stays separate from consumption.</p>'}</section></div><div class="tx-detail-actions">${canManageTransaction(t)&&['expense','refund','income','transfer'].includes(t.event_type)?control('Edit details','edit-transaction',`data-id="${h(t.id)}"`,true):control('View details','transaction-detail',`data-id="${h(t.id)}"`,true)}</div>`;
   }
@@ -269,7 +270,7 @@
         const {account,row}=entry,opening=entry.kind==='opening_balance';const value=opening?account.opening_balance?.amount:row.observed_amount;
         const calculated=row.computed_from_start;
         const variance=value!=null&&calculated!=null?difference(value,calculated):null;
-        const comparison=opening?'':`<small>Calculated <b>${money(calculated,account.currency)}</b></small><small class="tx-variance ${variance==null?'unknown':Number(variance)===0?'matched':'different'}">Difference <b>${variance==null?'Unknown':`${Number(variance)>0?'+ ':''}${money(variance,account.currency)}`}</b>${variance!=null&&Number(variance)===0?' · Matched':''}</small>`;
+        const comparison=opening?'':`<small>Calculated from known balance <b>${money(calculated,account.currency)}</b></small><small class="tx-variance ${variance==null?'unknown':Number(variance)===0?'matched':'different'}">Difference <b>${variance==null?'Unknown':`${Number(variance)>0?'+ ':''}${money(variance,account.currency)}`}</b>${variance!=null&&Number(variance)===0?' · Matched':''}</small>`;
         return dateHeading+`<details class="tx-record tx-evidence ${opening?'tx-known':'tx-check'}" data-live-key="evidence-${h(account.id)}-${h(row.effective_at)}"><summary class="tx-summary"><span class="tx-date">${h(row.effective_date||row.effective_at?.slice(0,10))}<small>Evidence</small></span><span class="tx-title"><b>${opening?'Known balance':'Balance check'} · ${h(account.name)}</b><small>Dated balance evidence · no money movement</small></span><span class="tx-type-cell"><span class="tx-type-pill">◉ ${opening?'Known balance':'Balance check'}</span><small>No money movement</small></span><span class="tx-amount num">${money(value,account.currency)}<small>${opening?'Known balance':'Entered balance'}</small>${comparison}</span><span class="tx-chevron" aria-hidden="true">⌄</span></summary><div class="tx-details"><p>Observed ${h(row.effective_at)}. ${opening?'This known balance is the starting point for calculating account balances.':'Difference = entered balance minus calculated balance from the known starting balance and recorded transactions. '+(calculated==null?'Set a known starting balance to calculate the difference.':'Review missing or incorrect transactions when the balances differ.')} This record does not enter income or spending.</p>${control('Open account ledger','account-ledger',`data-id="${h(account.id)}"`)}</div></details>`;
       }
       const t=entry.transaction,kind=transactionKindLabel(t);const names=t.movements.map(m=>accountName(m.account_id)).join(' → ');

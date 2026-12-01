@@ -612,6 +612,7 @@ pub async fn history(
         )?;
         value["stale"] = json!(current["ledger_snapshot"] != value["ledger_snapshot"]);
         value["current_calculated"] = current["amount"].clone();
+        value["current_signed_movements"] = current["signed_movements"].clone();
         value["current_variance"] = current["amount"]
             .as_str()
             .map(|computed| {
@@ -791,4 +792,22 @@ pub async fn statement_months(
             .cmp(&(a["month"].as_str(), b["filename"].as_str()))
     });
     Ok(json!({"data":data,"coverage":"unconfirmed"}))
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn opening_anchor_rolls_movements_in_both_directions_and_ignores_voids() {
+        let bank = json!({"id":"bank","currency":"INR","subtype":"bank","opening_balance":{"amount":"1000.00","as_of":"2026-11-02T10:00:00+05:30"}});
+        let event = |id: &str, date: &str, amount: &str, voided: bool| json!({"id":id,"revision":1,"effective_date":date,"voided":voided,"movements":[{"account_id":"bank","amount":amount}]});
+        let events = vec![event("before", "2026-11-01", "-100.00", false), event("at", "2026-11-02", "-20.00", false), event("after", "2026-11-03", "50.00", false), event("void", "2026-11-03", "-999.00", true)];
+        let tz = chrono_tz::Asia::Kolkata;
+        let before = project_from(&bank, timestamp("2026-11-01T09:00:00+05:30").unwrap(), tz, &events).unwrap();
+        assert_eq!(before["amount"], "1120.00");
+        let after = project_from(&bank, timestamp("2026-11-03T23:00:00+05:30").unwrap(), tz, &events).unwrap();
+        assert_eq!(after["amount"], "1050.00");
+        assert_eq!(after["signed_movements"], "50.00");
+    }
 }
