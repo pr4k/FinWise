@@ -49,7 +49,10 @@ function savedTransactionRow(transactionId) {
 async function refreshAfterTransactionCreated(transaction) {
   if(state.view==='transactions') {
     const allDates=location.hash.split('/')[1]==='all';
-    if(!allDates && state.month!==transaction.effective_date.slice(0,7))setMonth(transaction.effective_date.slice(0,7));
+    if(!allDates && state.month!==transaction.effective_date.slice(0,7)) {
+      await renderRoute({inPlace:true});
+      return false;
+    }
     const scope=transaction.allocations?.[0]?.scope;
     if(scope && state.scope!=='combined' && state.scope!==scope) {
       state.scope=scope;syncScopeControl();saveView();
@@ -63,6 +66,7 @@ async function refreshAfterTransactionCreated(transaction) {
     saveView();
     await renderRoute({inPlace:true});
   }
+  return true;
 }
 function highlightCreatedTransaction(transactionId) {
   // Run after the view patch restores scrolling and the editor positions itself.
@@ -1918,6 +1922,16 @@ async function convertCardPaymentEditor(key) {
   if(t.event_type!=='expense' || !['bank','cash'].includes(source?.subtype) || !cards.length)throw new Error('This expense cannot be converted to a card payment.');
   editor('Convert to card payment',input('transaction_id',`type="hidden" value="${h(t.id)}"`)+input('revision',`type="hidden" value="${t.revision}"`)+field('Paying from',`<input value="${h(source.name)} · ${h(source.currency)}" readonly>`)+field('Card paid',`<select name="card_id" required>${cards.map(a=>option(a.id,a.name)).join('')}</select>`)+`<p>${h(t.effective_date)} · ${amount(t.amount,t.currency)} · ${h(t.description||'Transaction')}</p><p class="helper">This changes the existing expense into a transfer. Its expense allocation will be removed, and the card balance will decrease by the payment amount. The original revision remains in history. If this came from Money Manager, update the source entry too.</p>`,'convert-card-payment-form','Convert payment');
 }
+async function moveTransactionEditor(key, targetDate=null) {
+  const t=await api.request(`transactions/${id(key)}`);
+  if(!canManageTransaction(t))throw new Error('You cannot edit this transaction.');
+  if(t.investment_event_id)throw new Error('This transaction belongs to an investment event. Correct its date in Investments.');
+  const holding=t.investment_id?await api.request(`investments/${id(t.investment_id)}`):null;
+  if(holding&&!holding.records?.some(r=>(r.transaction_ids||[]).includes(t.id)))throw new Error('Correct this movement from its investment record.');
+  state.movingTransaction={transaction:t,holding};
+  const currentTime=t.effective_at?localDateTime(t.effective_at).slice(11,16):'';
+  editor('Change transaction date and time',`<p>${h(t.description||'Transaction')} · ${amount(t.amount,t.currency)}</p>`+field('Date',input('effective_date',`type="date" required value="${h(targetDate||t.effective_date)}"`))+field('Time (optional; browser timezone)',input('effective_time',`type="time" value="${h(currentTime)}"`))+`<p class="helper">Check the date and time against the bank record. Leaving time empty uses 10:00 AM in the account timezone. Moving a transaction changes historical balances and may require reconciliation again.${holding?' Investment movements must stay within their investment month.':''}</p>`,'move-transaction-form','Save date and time');
+}
 async function transactionEditEditor(key) {
   const request=Symbol('transaction-edit');
   state.transactionEditRequest=request;
@@ -2434,6 +2448,7 @@ const actions = {
   'analytics-open-transaction':async el=>{dialog.close();await transactionDetail(el.dataset.id);},
   'transaction-sort':el=>{const current=state.transactionFilters.sort;state.transactionFilters.sort=current===el.dataset.sort?'-'+el.dataset.sort:current==='-'+el.dataset.sort?'':el.dataset.sort;saveView();return renderRoute({inPlace:true});},
   'statement-anchor':el=>statementBalanceEditor(el.dataset.account,el.dataset.file,el.dataset.month,el.dataset.date),
+  'move-transaction':el=>moveTransactionEditor(el.dataset.id),
   'transaction-detail':el=>transactionDetail(el.dataset.id), 'edit-transaction':el=>transactionEditEditor(el.dataset.id), 'link-investment':el=>linkInvestmentEditor(el.dataset.id), 'unlink-investment':el=>unlinkInvestmentEditor(el.dataset.id,el.dataset.transaction), 'convert-card-payment':el=>convertCardPaymentEditor(el.dataset.id), 'delete-transaction':async el=>{const t=await api.request(`transactions/${id(el.dataset.id)}`);if(!window.confirm(`Delete ${t.description || 'this transaction'} (${t.currency} ${t.amount})? Its prior revisions will be retained.`)) return;await api.request(`transactions/${id(t.id)}`,{method:'DELETE',revision:t.revision,body:{reason:'Deleted by user'}});dialog.close();closeTransactionDrawer();state.editingTransaction=null;notify('Transaction deleted.');await renderRoute({inPlace:state.view==='transactions'});}, 'account-ledger':el=>navigate('accounts',[el.dataset.id]), 'edit-account':el=>editAccountEditor(el.dataset.id), 'delete-account':async el=>{const account=await api.request(`accounts/${id(el.dataset.id)}`);if(!window.confirm(`Delete ${account.name}? It will disappear from active accounts. Its transactions and balance history will remain.`))return;await api.request(`accounts/${id(account.id)}`,{method:'DELETE',revision:account.revision,body:{}});notify('Account deleted.');navigate('accounts');}, 'use-transaction-description':el=>{const form=el.closest('#transaction-form');if(!form)return;form.elements.description.value=el.dataset.title;form.elements.description.dispatchEvent(new Event('input',{bubbles:true}));form.querySelector('#transaction-description-suggestions').hidden=true;form.elements.description.focus();}, balance:el=>balanceEditor(el.dataset.id), 'opening-balance':el=>openingBalanceEditor(el.dataset.id), 'edit-balance-check':el=>balanceCheckEditor(el.dataset.account,el.dataset.id), 'remove-balance-check':async el=>{const check=state.selectedChecks?.find(c=>c.id===el.dataset.id);if(!check || !window.confirm(`Remove the balance check from ${check.as_of}? Its audit history will be retained.`)) return;await api.request(`accounts/${id(el.dataset.account)}/balance-checks/${id(check.id)}`,{method:'DELETE',revision:check.revision});notify('Balance check removed.');await renderRoute();}, budget:()=>budgetEditor(), 'budget-family-view':async()=>{state.scope='family';syncScopeControl();saveView();await renderRoute();}, 'edit-budget':el=>budgetEditor(el.dataset.id),
   'activate-budget':async el=>{await api.request(`budgets/${id(el.dataset.id)}/activate`,{method:'POST',revision:el.dataset.revision,body:{}});await renderRoute();},
   'copy-budget':async el=>{const next=new Date(Date.UTC(Number(state.month.slice(0,4)),Number(state.month.slice(5,7)),1)).toISOString().slice(0,7);await api.request(`budgets/${id(el.dataset.id)}/copy`,{method:'POST',revision:el.dataset.revision,body:{month:next}});setMonth(next);navigate('budgets');notify(`Budget copied to ${next} as a draft.`);},
@@ -2967,19 +2982,19 @@ document.addEventListener('submit',async event=>{
       recentTransactions.unshift(created);
       localStorage.setItem(`finwise-last-account:${state.me.user.id}`,data.account_id);
       if(form.closest('#transaction-drawer')) {
-        await refreshAfterTransactionCreated(created);
+        const visibleMonth=await refreshAfterTransactionCreated(created);
         if(addAnother)transactionEditor({accountId:data.account_id,date:data.effective_date});
         else if(window.matchMedia('(max-width:760px)').matches)closeTransactionDrawer();
         else await transactionEditEditor(created.id);
         if(!addAnother || !window.matchMedia('(max-width:760px)').matches)highlightCreatedTransaction(created.id);
-        notify(addAnother?'Transaction saved. Add the next one.':'Transaction saved. The list is up to date.');
+        notify(visibleMonth?(addAnother?'Transaction saved. Add the next one.':'Transaction saved. The list is up to date.'):`Transaction saved in ${created.effective_date.slice(0,7)}. The selected month remains ${state.month}.`);
         return;
       }
       dialog.close();
-      await refreshAfterTransactionCreated(created);
+      const visibleMonth=await refreshAfterTransactionCreated(created);
       if(addAnother)transactionEditor({accountId:data.account_id,date:data.effective_date});
       highlightCreatedTransaction(created.id);
-      notify(addAnother?'Transaction saved. Add the next one.':'Transaction saved.');
+      notify(visibleMonth?(addAnother?'Transaction saved. Add the next one.':'Transaction saved.'):`Transaction saved in ${created.effective_date.slice(0,7)}. The selected month remains ${state.month}.`);
       return;
     } else if(form.id==='transaction-full-edit-form') {
       const transfer=data.event_type==='transfer';
@@ -3005,6 +3020,18 @@ document.addEventListener('submit',async event=>{
         await transactionEditEditor(updated.id);
         return;
       }
+    }
+    else if(form.id==='move-transaction-form') {
+      const moving=state.movingTransaction;
+      if(!moving)throw new Error('Open the transaction again.');
+      const t=moving.transaction;
+      const timing=data.effective_time?window.finwiseTime.transactionTime(data.effective_date,data.effective_time,state.me.household.timezone):{effective_date:data.effective_date,effective_at:null};
+      if(timing.effective_date!==data.effective_date)throw new Error('The chosen time falls on a different date in the household timezone.');
+      if(moving.holding) {
+        if(!data.effective_date.startsWith(t.investment_month))throw new Error('Move this investment within its investment month; change the month in Investments.');
+        await api.request(`investments/${id(moving.holding.id)}/movements/${id(t.id)}`,{method:'PATCH',revision:moving.holding.revision,body:{amount:t.amount,account_id:t.movements[0].account_id,transaction_date:data.effective_date,effective_at:timing.effective_at}});
+      } else await api.request(`transactions/${id(t.id)}`,{method:'PATCH',revision:t.revision,body:timing});
+      state.movingTransaction=null;notify('Transaction date and time updated. Review any affected reconciliation.');
     }
     else if(form.id==='statement-anchor-form') {
       const value=await api.request(`accounts/${id(data.account_id)}/balance-checks`,{method:'POST',revision:data.revision,body:{statement_file_id:data.file_id,statement_month:data.month,statement_date:data.date,confirm_end_of_day:true}});
@@ -3122,3 +3149,8 @@ document.addEventListener('keydown',event=>{const tab=event.target.closest?.('.m
 document.addEventListener('change',event=>{if(event.target.id==='planner-currency'){plannerCurrency=event.target.value;document.querySelector('#planner-dialog')?.close();renderRoute();}});
 
 document.addEventListener('change',event=>{if(event.target.id==='planner-month'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)){plannerSelectedMonth=event.target.value;try{sessionStorage.setItem('fw-planner-selected:'+state.me.household.id+':'+state.me.user.id,plannerSelectedMonth);}catch{}renderRoute();}});
+
+// Dropping only opens a review; no transaction changes until the form is saved.
+document.addEventListener('dragstart',event=>{const row=event.target.closest?.('.reference-records [draggable="true"][data-reference-transaction]');if(!row)return;event.dataTransfer.setData('text/plain',row.dataset.referenceTransaction);event.dataTransfer.effectAllowed='move';});
+document.addEventListener('dragover',event=>{if(state.view==='transactions'&&event.target.closest?.('[data-drop-date]')){event.preventDefault();event.dataTransfer.dropEffect='move';}});
+document.addEventListener('drop',event=>{const target=event.target.closest?.('[data-drop-date]');if(state.view!=='transactions'||!target)return;const key=event.dataTransfer.getData('text/plain');if(!key)return;event.preventDefault();moveTransactionEditor(key,target.dataset.dropDate).catch(e=>failure(e,root));});

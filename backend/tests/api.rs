@@ -1405,8 +1405,13 @@ async fn correcting_one_investment_movement_preserves_other_dates() {
     assert_eq!(valuation.1["records"][0]["transaction_ids"].as_array().unwrap().len(),2);
     let replace = client.call("PUT",&format!("investments/{id}/months/2026-09"),json!({"contribution":"80.00","withdrawal":"0","value":"80.00","account_id":bank["id"],"transaction_date":"2026-09-05"}),None,Some(valuation.1["revision"].as_i64().unwrap())).await;
     assert_eq!(replace.0,StatusCode::CONFLICT);
-    let corrected = client.call("PATCH",&format!("investments/{id}/movements/{first_id}"),json!({"amount":"60.00","account_id":bank["id"],"transaction_date":"2026-09-06"}),None,Some(valuation.1["revision"].as_i64().unwrap())).await;
+    let corrected = client.call("PATCH",&format!("investments/{id}/movements/{first_id}"),json!({"amount":"60.00","account_id":bank["id"],"transaction_date":"2026-09-06","effective_at":"2026-09-06T12:30:00+05:30"}),None,Some(valuation.1["revision"].as_i64().unwrap())).await;
     assert_eq!(corrected.0,StatusCode::OK,"{}",corrected.1);
+    let first = client.call("GET",&format!("transactions/{first_id}"),json!({}),None,None).await.1;
+    assert_eq!(first["effective_date"], "2026-09-06");
+    assert_eq!(first["effective_at"], "2026-09-06T12:30:00+05:30");
+    let invalid = client.call("PATCH",&format!("investments/{id}/movements/{first_id}"),json!({"amount":"60.00","account_id":bank["id"],"transaction_date":"2026-09-06","effective_at":"2026-09-07T12:30:00+05:30"}),None,corrected.1["revision"].as_i64()).await;
+    assert_eq!(invalid.0,StatusCode::BAD_REQUEST);
     assert_eq!(corrected.1["records"][0]["contribution"],"80.00");
     assert_eq!(corrected.1["records"][0]["transaction_ids"].as_array().unwrap().len(),2);
     let second = client.call("GET",&format!("transactions/{second_id}"),json!({}),None,None).await.1;

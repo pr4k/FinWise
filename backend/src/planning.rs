@@ -2155,7 +2155,7 @@ pub async fn route(
         }
         ("PATCH", ["investments", id, "movements", movement_id])
         | ("DELETE", ["investments", id, "movements", movement_id]) => {
-            if method == "PATCH" { api::allowed_body(body, &["amount", "account_id", "transaction_date"])?; }
+            if method == "PATCH" { api::allowed_body(body, &["amount", "account_id", "transaction_date", "effective_at"])?; }
             else { api::allowed_body(body, &[])?; }
             let before = storage::get(db, p, "investments", id).await?;
             owner(db, p, &before).await?;
@@ -2213,6 +2213,16 @@ pub async fn route(
                 let mut changed = transaction.clone();
                 changed["amount"] = body["amount"].clone();
                 changed["effective_date"] = json!(date);
+                if let Some(at) = body.get("effective_at") {
+                    if at.is_null() { changed.as_object_mut().unwrap().remove("effective_at"); }
+                    else {
+                        let value = at.as_str().ok_or_else(|| ApiError::invalid("effective_at must be a timestamp or null."))?;
+                        crate::balances::timestamp(value)?;
+                        changed["effective_at"] = at.clone();
+                    }
+                } else if transaction["effective_date"] != date {
+                    changed.as_object_mut().unwrap().remove("effective_at");
+                }
                 changed["movements"] = json!([{"account_id":account_id,"amount":signed}]);
                 api::validate_ledger_with_history(db, p, &changed, Some(&transaction)).await?;
                 reconciliation::invalidate(db, p, movement_id).await?;

@@ -610,3 +610,7 @@ h1,h2,h3,.stat-value,.metric-number,.money-figure {font-family:var(--display)}
 .classification-preview {display:flex;align-items:center;gap:.75rem;padding:.75rem;border-bottom:1px solid #e5e9ed;}
 .overview-metric > small {display:block;color:#607185;margin:.5rem 0;}
 @media(max-width:600px) {.classification-split{grid-template-columns:1fr;}.classification-sort{gap:.3rem;}.classification-sort button{font-size:.8rem;}}
+
+/* Drag a transaction onto a date or another record to review its timing. */
+.reference-records [draggable="true"] { cursor: grab; }
+.reference-records [draggable="true"]:active { cursor: grabbing; }
