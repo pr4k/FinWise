@@ -4882,6 +4882,37 @@ async fn xlsx_import_exact_money_multiplicity_pairing_and_repeat_upload() {
 }
 
 #[tokio::test]
+#[ignore = "set FINWISE_TEST_ICICI_WORKBOOK to a local ICICI XLS"]
+async fn real_icici_xls_imports_as_reconciliation_evidence() {
+    let bytes = std::fs::read(std::env::var("FINWISE_TEST_ICICI_WORKBOOK").unwrap()).unwrap();
+    let (client, _) = setup().await;
+    let bank = client.account("ICICI", "bank").await;
+    let manifest = json!({"files":[{"source_kind":"bank_statement"}]});
+    let (status, upload) = upload_file(&client, manifest, "statement.xls", &bytes, "icici-upload").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{upload}");
+    let batch = upload["id"].as_str().unwrap();
+    let file = upload["files"][0]["id"].as_str().unwrap();
+    let parsed = wait_for_file(&client, batch, file).await;
+    assert_eq!(parsed["state"], "needs_mapping", "{parsed}");
+    let unmapped = client.call("GET", &format!("imports/{batch}/preview?file_id={file}&limit=200"), json!({}), None, None).await;
+    assert_eq!(unmapped.0, StatusCode::OK, "{}", unmapped.1);
+    assert_eq!(unmapped.1["meta"]["unresolved_count"], parsed["row_count"]);
+    let saved = client.call("PATCH", &format!("imports/{batch}/files/{file}/mapping"), json!({"mapping":{"account_id":bank["id"],"currency":"INR","date_locale":"DMY"}}), None, parsed["revision"].as_i64()).await;
+    assert_eq!(saved.0, StatusCode::OK, "{}", saved.1);
+    let preview = client.call("GET", &format!("imports/{batch}/preview?file_id={file}&limit=200"), json!({}), None, None).await;
+    assert_eq!(preview.0, StatusCode::OK, "{}", preview.1);
+    assert_eq!(preview.1["meta"]["adapter"], "icici-bank-xls-v1");
+    assert_eq!(preview.1["meta"]["unresolved_count"], 0, "{}", preview.1["meta"]);
+    assert_eq!(preview.1["data"][0]["effective_date"], "2026-11-02");
+    assert_eq!(preview.1["data"][0]["signed_movement"], "-20000.00");
+    assert!(preview.1["data"].as_array().unwrap().iter().any(|r| r["signed_movement"] == "70000.00"));
+    let revision = client.call("GET", &format!("imports/{batch}"), json!({}), None, None).await.1["revision"].as_i64().unwrap();
+    let committed = client.call("POST", &format!("imports/{batch}/commit"), json!({"expected_revision":revision}), Some("icici-commit"), None).await;
+    assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
+    assert_eq!(committed.1["counts"]["observations"], parsed["row_count"]);
+}
+
+#[tokio::test]
 #[ignore = "set FINWISE_TEST_BANK_WORKBOOK to a local account statement XLSX"]
 async fn real_bank_statement_xlsx_imports_as_reconciliation_evidence() {
     let path = std::env::var("FINWISE_TEST_BANK_WORKBOOK").expect("FINWISE_TEST_BANK_WORKBOOK");

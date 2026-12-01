@@ -2,6 +2,7 @@ use crate::{
     domain,
     error::{ApiError, Result},
 };
+use calamine::{Reader, Xls};
 use chrono::{Duration, NaiveDate};
 use serde_json::{Value, json};
 use std::{
@@ -327,8 +328,102 @@ pub fn bank_statement_xlsx(mut parsed: ParsedFile) -> Result<ParsedFile> {
     validate(&parsed)?;
     Ok(parsed)
 }
+pub fn parse_icici_xls(bytes: &[u8]) -> Result<ParsedFile> {
+    let mut workbook: Xls<_> =
+        calamine::open_workbook_from_rs(Cursor::new(bytes)).map_err(|_| fail("invalid_xls"))?;
+    let names = workbook.sheet_names().to_owned();
+    if names.len() != 1 {
+        return Err(fail("unsupported_workbook"));
+    }
+    let range = workbook
+        .worksheet_range(&names[0])
+        .map_err(|_| fail("invalid_xls"))?;
+    let (height, width) = range.get_size();
+    if height > MAX_ROWS + 1000 || width > 64 {
+        return Err(fail("parse_limit"));
+    }
+    let formulas = workbook
+        .worksheet_formula(&names[0])
+        .map_err(|_| fail("invalid_xls"))?;
+    if formulas.rows().any(|r| r.iter().any(|v| !v.is_empty())) {
+        return Err(fail("unsupported_formula"));
+    }
+    let start = range.start().map(|(row, _)| row as usize).unwrap_or(0);
+    let all: Vec<Vec<String>> = range
+        .rows()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect();
+    let header = all
+        .iter()
+        .position(|r| {
+            [
+                "Transaction Date",
+                "Transaction Remarks",
+                "Withdrawal Amount(INR)",
+                "Deposit Amount(INR)",
+                "Balance(INR)",
+            ]
+            .iter()
+            .all(|h| r.iter().any(|v| v.trim().eq_ignore_ascii_case(h)))
+        })
+        .ok_or_else(|| fail("unsupported_statement_layout"))?;
+    let headers = all[header].clone();
+    let index = |name: &str| {
+        headers
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(name))
+            .unwrap()
+    };
+    let date_index = index("Transaction Date");
+    let remarks_index = index("Transaction Remarks");
+    let mut rows: Vec<ParsedRow> = Vec::new();
+    for (i, cells) in all.into_iter().enumerate().skip(header + 1) {
+        let date = cells
+            .get(date_index)
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim();
+        if !date.is_empty() {
+            // Keep malformed dated rows for review rather than silently dropping them.
+            rows.push(ParsedRow {
+                row_number: start + i + 1,
+                cells,
+            });
+        } else if let Some(previous) = rows.last_mut() {
+            let continuation = cells
+                .get(remarks_index)
+                .map(String::as_str)
+                .unwrap_or("")
+                .trim();
+            if !continuation.is_empty()
+                && cells
+                    .iter()
+                    .enumerate()
+                    .all(|(j, v)| j == remarks_index || v.trim().is_empty())
+            {
+                if previous.cells.len() <= remarks_index {
+                    previous.cells.resize(remarks_index + 1, String::new());
+                }
+                previous.cells[remarks_index].push_str(continuation);
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Err(fail("unsupported_statement_layout"));
+    }
+    let parsed = ParsedFile {
+        headers,
+        rows,
+        warnings: vec!["statement_cover_and_totals_rows_ignored".into()],
+        adapter: "icici-bank-xls-v1",
+    };
+    validate(&parsed)?;
+    Ok(parsed)
+}
 pub fn parse(bytes: &[u8], filename: &str) -> Result<ParsedFile> {
-    if filename.to_ascii_lowercase().ends_with(".xlsx") {
+    if filename.to_ascii_lowercase().ends_with(".xls") {
+        parse_icici_xls(bytes)
+    } else if filename.to_ascii_lowercase().ends_with(".xlsx") {
         parse_xlsx(bytes)
     } else if filename.to_ascii_lowercase().ends_with(".csv") {
         parse_csv(bytes)

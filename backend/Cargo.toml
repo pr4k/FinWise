@@ -22,6 +22,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 csv = "1"
 roxmltree = "0.20"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+calamine = "0.31"
 
 [dev-dependencies]
 http-body-util = "0.1"

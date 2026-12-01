@@ -24,7 +24,10 @@
       rows.push({month:key,interest:interest/factor,payment:amount/factor,balance:balance/factor,actual});
     }
     const current=rows.filter(r=>r.actual).at(-1);
-    return {rows,paid:paid/factor,remaining:current?current.balance:principal/factor,interest:interestTotal/factor,incomplete:balance>0};
+    const remaining=current?current.balance:principal/factor;
+    const repaid=Math.max(0,Math.min(principal/factor,principal/factor-remaining));
+    const progress=principal>0?Math.min(100,Math.max(0,repaid*100/(principal/factor))):0;
+    return {rows,paid:paid/factor,remaining,repaid,progress,interest:interestTotal/factor,incomplete:balance>0};
   }
   root.finwiseEmi={schedule};
   if(typeof module!=='undefined')module.exports=root.finwiseEmi;

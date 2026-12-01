@@ -586,3 +586,12 @@ body {background:var(--bg);-webkit-font-smoothing:antialiased}
   .reference-page .reference-overview .dashboard-ring {margin:0 auto 12px}
   .reference-page .reference-overview .dashboard-category-legend {max-height:260px}
 }
+
+.emi-progress {display:grid;gap:7px;margin:16px 0;max-width:680px}
+.emi-progress-heading {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.emi-progress-heading strong {color:var(--ink)}
+.emi-progress progress {display:block;width:100%;height:10px;appearance:none;border:0;border-radius:999px;overflow:hidden;background:#e9f1e4}
+.emi-progress progress::-webkit-progress-bar {background:#e9f1e4;border-radius:999px}
+.emi-progress progress::-webkit-progress-value {background:#709b5b;border-radius:999px}
+.emi-progress progress::-moz-progress-bar {background:#709b5b;border-radius:999px}
+.emi-progress small {color:var(--muted);font-size:11px}
