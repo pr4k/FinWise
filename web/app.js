@@ -48,7 +48,7 @@ function savedTransactionRow(transactionId) {
 }
 async function refreshAfterTransactionCreated(transaction) {
   if(state.view==='transactions') {
-    const allDates=location.hash.split('/')[1]==='all';
+    const allDates=location.hash.split('/')[1]!=='month';
     if(!allDates && state.month!==transaction.effective_date.slice(0,7)) {
       await renderRoute({inPlace:true});
       return false;
@@ -1185,7 +1185,7 @@ const views = {
     return heading('Data explorer','Explore your accessible transactions across all dates.')+'<section id="sheet-workspace" class="sheet-workspace" aria-label="Transaction data explorer"></section>';
   },
   async transactions(parts) {
-    const allDates=parts[0]==='all';
+    const allDates=parts[0]!=='month';
     if(state.transactionFilters.account && !state.accounts.some(a=>a.id===state.transactionFilters.account)) {
       state.transactionFilters.account=''; saveView();
     }
@@ -2421,7 +2421,7 @@ const actions = {
   },
   'reopen-money-manager':async el=>{await api.request(`money-manager/changes/${id(el.dataset.id)}/sync`,{method:'POST',revision:Number(el.dataset.revision),body:{synced:false}});notify('Returned to the update list.');await renderRoute();},
   'sync-money-manager':async el=>{await api.request(`money-manager/changes/${id(el.dataset.id)}/sync`,{method:'POST',revision:Number(el.dataset.revision),body:{synced:true}});notify('Marked updated in Money Manager.');await renderRoute();},
-  refresh:()=>renderRoute(), 'select-month':el=>{setMonth(el.dataset.month);return renderRoute({inPlace:['transactions','overview'].includes(state.view)});}, 'transaction-period':()=>navigate('transactions',location.hash.slice(1)==='transactions/all'?[]:['all']), 'account-period':el=>{if(dialog.open)dialog.close();return navigate('accounts',el.dataset.all==='true'?[el.dataset.id,'all']:[el.dataset.id]);}, 'clear-transaction-filters':()=>{state.transactionFilters={account:'',accountType:'',eventType:''};saveView();return renderRoute({inPlace:true});}, 'copy-invite-link':async()=>{await navigator.clipboard.writeText(state.inviteLink);notify('Invitation link copied.');}, 'copy-widget-calendar-url':async()=>{await navigator.clipboard.writeText(document.querySelector('#widget-calendar-url').textContent);notify('Calendar URL copied.');}, logout:async()=>{await api.request('auth/logout',{method:'POST',body:{}});resetSession();},
+  refresh:()=>renderRoute(), 'select-month':el=>{setMonth(el.dataset.month);return renderRoute({inPlace:['transactions','overview'].includes(state.view)});}, 'transaction-period':()=>navigate('transactions',location.hash.split('/')[1]==='month'?[]:['month']), 'account-period':el=>{if(dialog.open)dialog.close();return navigate('accounts',el.dataset.all==='true'?[el.dataset.id,'all']:[el.dataset.id]);}, 'clear-transaction-filters':()=>{state.transactionFilters={account:'',accountType:'',eventType:''};saveView();return renderRoute({inPlace:true});}, 'copy-invite-link':async()=>{await navigator.clipboard.writeText(state.inviteLink);notify('Invitation link copied.');}, 'copy-widget-calendar-url':async()=>{await navigator.clipboard.writeText(document.querySelector('#widget-calendar-url').textContent);notify('Calendar URL copied.');}, logout:async()=>{await api.request('auth/logout',{method:'POST',body:{}});resetSession();},
   'reset-add-month':async()=>{const month=document.querySelector('#reset-month').value;if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error('Choose a valid month.');if(state.resetMonths.length>=24)throw new Error('Select at most 24 months.');state.resetMonths=[...new Set([...state.resetMonths,month])].sort();state.resetPreview=null;await renderRoute();},
   'reset-remove-month':async el=>{state.resetMonths=state.resetMonths.filter(month=>month!==el.dataset.month);state.resetPreview=null;await renderRoute();},
   'close-editor':()=>dialog.close(), 'close-transaction-drawer':closeTransactionDrawer, 'card-payment':el=>cardPaymentEditor(el.dataset.id), 'add-investment-transaction':()=>investmentTransactionEditor(), 'investment-add-money':el=>investmentTransactionEditor(el.dataset.id), 'quick-account-open':el=>openQuickCreate('account',el.dataset.target), 'quick-category-open':()=>openQuickCreate('category'), 'quick-create-cancel':el=>quickPanel(document.querySelector('#transaction-form'),el.closest('.transaction-quick-panel').id.endsWith('account')?'account':'category'), 'quick-account-save':()=>saveQuickCreate('account'), 'quick-category-save':()=>saveQuickCreate('category'), 'use-budget-average':el=>{const control=dialog.querySelector(`[name="category-${CSS.escape(el.dataset.averageFor)}"]`);if(control){control.value=el.dataset.value;control.focus();}}, 'apply-budget-averages':()=>{dialog.querySelectorAll('[data-average-for]').forEach(chip=>{const control=dialog.querySelector(`[name="category-${CSS.escape(chip.dataset.averageFor)}"]`);if(control && !control.value)control.value=chip.dataset.value;});}, account:accountEditor, category:()=>categoryEditor(), 'add-subcategory':el=>categoryEditor(null,el.dataset.parent), 'edit-category':el=>categoryEditor(el.dataset.id), transaction:el=>transactionEditor({accountId:state.view==='transactions'?state.transactionFilters.account:null,...(el?.dataset.date?{date:el.dataset.date}:{})}), 'transaction-account':el=>transactionEditor({accountId:el.dataset.account}), 'transaction-category-context':el=>{dialog.close();transactionEditor({categoryId:el.dataset.category});}, 'choose-transaction-category':el=>{const form=document.querySelector('#transaction-form');if(!form)return;form.elements.category_id.value=el.dataset.category;form.elements.category_id.dataset.manual='true';delete form.elements.category_id.dataset.suggested;renderTransactionCategoryGrid(form);updateTransactionPreview();},
@@ -2495,7 +2495,7 @@ async function changeReportMonth(event) {
   if(control.id!=='report-month' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(control.value) || control.value===state.month)return;
   if(state.view==='planner'){plannerSelectedMonth=control.value;sessionStorage.setItem('fw-planner-selected:'+state.me.household.id+':'+state.me.user.id,control.value);await renderRoute();return;}
   setMonth(control.value);
-  if(state.view==='transactions' && location.hash.slice(1)==='transactions/all')navigate('transactions');
+  if(state.view==='transactions' && location.hash.split('/')[1]!=='month')navigate('transactions',['month']);
   else await renderRoute({inPlace:['transactions','overview'].includes(state.view)});
 }
 // Commit native picker selections before blur; change also supports text fallbacks.

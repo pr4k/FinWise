@@ -27,12 +27,12 @@ try{
  await until('!!document.querySelector(".transaction-page")&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
  assert.equal(await run(`document.querySelector('[data-action="transaction-period"]')?.textContent`),'Show 2026-10');
  await run(`document.querySelector('[data-action="transaction-period"]').click()`);
- await until('location.hash==="#transactions"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
+ await until('location.hash==="#transactions/month"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
  assert.equal(await run(`document.querySelector('[data-action="transaction-period"]')?.textContent`),'Show all dates');
  await run(`document.querySelector('[data-action="transaction-period"]').click()`);
  await until('location.hash==="#transactions/all"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
  await run(`(()=>{const control=document.querySelector('#report-month');control.value='2026-11';control.dispatchEvent(new Event('input',{bubbles:true}));control.dispatchEvent(new Event('change',{bubbles:true}));})()`);
- await until('location.hash==="#transactions"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
+ await until('location.hash==="#transactions/month"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
  assert.equal(await run('state.month'),'2026-11');
  assert.equal(await run('document.querySelector("#report-month").value'),'2026-11');
  assert.equal(await run('new URL(location.href).searchParams.get("month")'),'2026-11');

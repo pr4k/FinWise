@@ -37,13 +37,27 @@ try{
   for(let i=0;i<80;i++){const f=await finwiseAPI.request('imports/'+batch.id+'/files/'+batch.files[0].id);if(!['uploaded','parsing'].includes(f.state))break;await new Promise(r=>setTimeout(r,100));}
   const latest=await finwiseAPI.request('imports/'+batch.id);await finwiseAPI.request('imports/'+batch.id+'/commit',{method:'POST',body:{expected_revision:latest.revision}});await renderRoute({inPlace:true});
  })()`);
+ await run(`(async()=>{
+  const form=new FormData();form.append('manifest',JSON.stringify({files:[{source_kind:'bank_statement',mapping:{account_id:qaAccount.id,currency:'INR',date_locale:'DMY'}}]}));
+  form.append('files[]',new File(['Date,Description,Debit,Credit,Balance\\n2026-10-03,October,10.00,,990.00\\n'],'october.csv',{type:'text/csv'}));
+  const batch=await finwiseAPI.request('imports',{method:'POST',body:form});
+  for(let i=0;i<80;i++){const f=await finwiseAPI.request('imports/'+batch.id+'/files/'+batch.files[0].id);if(!['uploaded','parsing'].includes(f.state))break;await new Promise(r=>setTimeout(r,100));}
+  const latest=await finwiseAPI.request('imports/'+batch.id);await finwiseAPI.request('imports/'+batch.id+'/commit',{method:'POST',body:{expected_revision:latest.revision}});await renderRoute({inPlace:true});
+ })()`);
  const initial=await run(`Array.from(document.querySelectorAll('.reference-records .tx-evidence')).map(e=>e.textContent.trim())`);
- assert.equal(initial.length,4,JSON.stringify(initial));
+ assert.equal(initial.length,5,JSON.stringify(initial));
  await run(`(async()=>{const t=await finwiseAPI.request('transactions',{method:'POST',body:{event_type:'expense',amount:'50.00',currency:'INR',effective_date:'2026-11-02',description:'New',movements:[{account_id:qaAccount.id,amount:'-50.00'}],allocations:[{category_id:null,amount:'50.00',scope:'personal'}]}});await refreshAfterTransactionCreated(t)})()`);
  const after=await run(`Array.from(document.querySelectorAll('.reference-records .tx-evidence')).map(e=>e.textContent.trim())`);
- assert.equal(after.length,4,JSON.stringify(after));
+ assert.equal(after.length,5,JSON.stringify(after));
+ assert.ok(after.some(text=>text.includes('2026-10-03')));
+ assert.ok(after.some(text=>text.includes('2026-11-03')));
  await run(`location.hash='transactions'`);
  await until('location.hash==="#transactions"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
+ const defaultRows=await run(`Array.from(document.querySelectorAll('.reference-records .tx-evidence')).map(e=>e.textContent)`);
+ assert.ok(defaultRows.some(text=>text.includes('2026-10-03')));
+ assert.ok(defaultRows.some(text=>text.includes('2026-11-03')));
+ await run(`location.hash='transactions/month'`);
+ await until('location.hash==="#transactions/month"&&!document.querySelector("#view-root").hasAttribute("aria-busy")');
  await run(`(async()=>{const t=await finwiseAPI.request('transactions',{method:'POST',body:{event_type:'expense',amount:'5.00',currency:'INR',effective_date:'2026-12-02',description:'Another month',movements:[{account_id:qaAccount.id,amount:'-5.00'}],allocations:[{category_id:null,amount:'5.00',scope:'personal'}]}});await refreshAfterTransactionCreated(t)})()`);
  assert.equal(await run('state.month'),'2026-11');
  assert.equal(await run(`document.querySelectorAll('.reference-records .tx-evidence').length`),4);
