@@ -1,6 +1,6 @@
 (() => {
   // At the same instant, a check follows movements and a start precedes them.
-  const rank = entry => entry.kind === 'balance_check' ? 2 : entry.kind === 'transaction' ? 1 : 0;
+  const rank = entry => ['balance_check','statement_balance'].includes(entry.kind) ? 2 : entry.kind === 'transaction' ? 1 : 0;
   function timeline(transactions, markers, ledgerBalances, accountId = '') {
     const result = transactions.map(transaction => {
       const movement = transaction.movements.find(v => v.account_id === accountId) || transaction.movements[0];

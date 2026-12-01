@@ -5007,6 +5007,57 @@ async fn real_bank_statement_xlsx_imports_as_reconciliation_evidence() {
 }
 
 #[tokio::test]
+async fn statement_balance_can_be_explicitly_recorded_as_a_dated_anchor() {
+    let (client, _) = setup().await;
+    let bank = client.create("accounts", json!({"name":"Bank","subtype":"bank","currency":"INR","opening_balance":{"amount":"1000.00","as_of":"2026-09-01T00:00:00+05:30"}})).await;
+    let account = bank["id"].as_str().unwrap();
+    let manifest = json!({"files":[{"source_kind":"bank_statement","mapping":{"account_id":account,"currency":"INR","date_locale":"DMY"}}]});
+    let fixture = b"Date,Description,Debit,Credit,Balance\n2026-09-02,Test,100.00,,900.00\n2026-09-02,More,25.00,,875.00\n2026-09-03,Deposit,,40.00,915.00\n";
+    let (_, upload) = upload_file(&client, manifest, "bank.csv", fixture, "anchor-upload").await;
+    let batch = upload["id"].as_str().unwrap();
+    let file = upload["files"][0]["id"].as_str().unwrap();
+    wait_for_file(&client, batch, file).await;
+    let revision = client.call("GET", &format!("imports/{batch}"), json!({}), None, None).await.1["revision"].as_i64().unwrap();
+    let commit = client.call("POST", &format!("imports/{batch}/commit"), json!({"expected_revision":revision}), Some("anchor-commit"), None).await;
+    assert_eq!(commit.0, StatusCode::OK, "{}", commit.1);
+    let ledger = client.call("GET", &format!("accounts/{account}/ledger"), json!({}), None, None).await;
+    let comparisons: Vec<_> = ledger.1["data"].as_array().unwrap().iter().filter(|row| row["event_type"] == "statement_balance").collect();
+    assert_eq!(comparisons.len(), 2);
+    assert!(comparisons.iter().any(|row| row["effective_date"] == "2026-09-02" && row["observed_amount"] == "875.00" && row["computed_from_start"] == "1000.00"));
+    let mut cursor = None;
+    let mut paginated = Vec::new();
+    loop {
+        let suffix = cursor.as_ref().map(|c| format!("&cursor={c}")).unwrap_or_default();
+        let page = client.call("GET", &format!("accounts/{account}/ledger?limit=1{suffix}"), json!({}), None, None).await;
+        assert_eq!(page.0, StatusCode::OK, "{}", page.1);
+        paginated.extend(page.1["data"].as_array().unwrap().iter().cloned());
+        cursor = page.1["page"]["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() { break; }
+    }
+    assert_eq!(paginated.len(), ledger.1["data"].as_array().unwrap().len());
+    assert!(paginated.iter().any(|row| row["event_type"] == "opening_balance"));
+    let before = client.call("GET", &format!("accounts/{account}/balance-at?as_of=2026-09-03T23%3A59%3A59%2B05%3A30"), json!({}), None, None).await;
+    assert_eq!(before.1["amount"], "1000.00");
+    let path = format!("accounts/{account}/balance-checks");
+    let input = json!({"statement_file_id":file,"statement_month":"2026-09","statement_date":"2026-09-02","confirm_end_of_day":true});
+    let rejected = client.call("POST", &path, json!({"statement_file_id":file,"statement_month":"2026-09"}), Some("anchor-unconfirmed"), Some(1)).await;
+    assert_eq!(rejected.0, StatusCode::BAD_REQUEST);
+    let created = client.call("POST", &path, input.clone(), Some("anchor-create"), Some(1)).await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    assert_eq!(created.1["amount"], "875.00");
+    assert_eq!(created.1["variance"], "-125.00");
+    assert_eq!(created.1["statement_file_id"], file);
+    assert_eq!(created.1["statement_date"], "2026-09-02");
+    let duplicate = client.call("POST", &path, input, Some("anchor-duplicate"), Some(2)).await;
+    assert_eq!(duplicate.0, StatusCode::CONFLICT);
+    let second = client.call("POST", &path, json!({"statement_file_id":file,"statement_month":"2026-09","statement_date":"2026-09-03","confirm_end_of_day":true}), Some("anchor-second-day"), Some(2)).await;
+    assert_eq!(second.0, StatusCode::CREATED, "{}", second.1);
+    assert_eq!(second.1["amount"], "915.00");
+    let tx = client.call("GET", "transactions", json!({}), None, None).await;
+    assert_eq!(tx.1["data"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
 async fn bank_csv_stays_evidence_only_and_download_is_scoped() {
     let (owner, _) = setup().await;
     let (partner, _) = partner(&owner).await;

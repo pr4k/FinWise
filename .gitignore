@@ -6,6 +6,7 @@
 # Local household data, SQLite databases, and backups
 /data/
 /backups/
+/finwise-*.tar.*
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

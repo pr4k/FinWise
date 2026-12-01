@@ -1321,7 +1321,11 @@ pub(crate) async fn route(
         ("POST", ["accounts", id, "balance-checks"]) => {
             let account = storage::get(db, p, "accounts", id).await?;
             revision(headers, body, &account)?;
-            created(balances::record(db, p, &account, body).await?)
+            if body.get("statement_file_id").is_some() {
+                created(balances::record_statement_balance(db, p, &account, body).await?)
+            } else {
+                created(balances::record(db, p, &account, body).await?)
+            }
         }
         ("GET", ["accounts", id, "balance-checks"]) => {
             allowed_query(q, &["from", "to", "cursor", "limit"])?;

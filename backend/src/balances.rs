@@ -465,14 +465,36 @@ pub async fn ledger(
         let displayed = derived_from(account, at, tz, &checks, &account_events)?;
         rows.push(json!({"event_type":"opening_balance","effective_date":at.with_timezone(&tz).format("%Y-%m-%d").to_string(),"effective_at":at.to_rfc3339(),"description":"Starting balance","movement":Value::Null,"currency":currency,"computed_from_start":computed["amount"],"balance_after":displayed["amount"],"balance_source":displayed["source"],"anchor_at":opening["as_of"]}));
     }
-    for (at, check) in anchors {
-        let computed = project_from(account, at, tz, &account_events)?;
+    for (at, check) in &anchors {
+        let computed = project_from(account, *at, tz, &account_events)?;
         rows.push(json!({"event_type":"balance_check","check_id":check["id"],"effective_date":at.with_timezone(&tz).format("%Y-%m-%d").to_string(),"effective_at":at.to_rfc3339(),"description":format!("Balance check · {}",check["basis"].as_str().unwrap_or("observed")),"movement":Value::Null,"currency":currency,"observed_amount":check["amount"],"computed_from_start":computed["amount"],"balance_after":check["amount"],"balance_source":"balance_check","anchor_at":check["as_of"]}));
+    }
+    // Imported statement balances are comparisons, not anchors. They appear
+    // immediately for existing and newly committed imports without changing projections.
+    if account["subtype"] == "bank" {
+        let statements = statement_months(db, p, account).await?;
+        let mut seen = HashSet::new();
+        for statement in statements["data"].as_array().into_iter().flatten() {
+            for day in statement["daily_balances"].as_array().into_iter().flatten() {
+                let date = text(day, "date")?;
+                let balance = text(day, "balance")?;
+                if !seen.insert((date.to_owned(), balance.to_owned())) { continue; }
+                if checks.iter().any(|c| c["account_id"] == account["id"] && c["voided"] != true && c["statement_date"] == date && c["amount"] == balance) { continue; }
+                let local = domain::date(date)?.and_hms_opt(23, 59, 59).unwrap();
+                let Some(at) = tz.from_local_datetime(&local).single() else { continue; };
+                let computed = project_from(account, at.with_timezone(&Utc), tz, &account_events)?;
+                rows.push(json!({"event_type":"statement_balance","effective_date":date,"effective_at":at.to_rfc3339(),"description":"Statement balance comparison","movement":Value::Null,"currency":currency,"observed_amount":balance,"computed_from_start":computed["amount"],"balance_after":Value::Null,"balance_source":"statement","statement_file_id":statement["file_id"],"statement_filename":statement["filename"],"statement_month":statement["month"],"statement_last_date":statement["last_date"]}));
+            }
+        }
     }
     rows.sort_by(|a, b| {
         (b["effective_at"].as_str(), b["event_type"].as_str())
             .cmp(&(a["effective_at"].as_str(), a["event_type"].as_str()))
     });
+    // The pagination cursor identifies a row within this sorted snapshot.
+    for (index, row) in rows.iter_mut().enumerate() {
+        row["id"] = json!(format!("ledger-{index}"));
+    }
     Ok(rows)
 }
 pub async fn record(
@@ -485,6 +507,40 @@ pub async fn record(
     let check = storage::create(db, p, "balance_checks", value).await?;
     storage::update(db, p, account, account.clone(), "balance_check_recorded").await?;
     Ok(check)
+}
+
+// The user explicitly selects a statement balance and confirms the last date is complete.
+pub async fn record_statement_balance(
+    db: &mut SqliteConnection, p: &Principal, account: &Value, body: &Value,
+) -> Result<Value> {
+    if account["subtype"] != "bank" { return Err(ApiError::invalid("Statement balance anchors currently support bank accounts only.")); }
+    if body["confirm_end_of_day"] != true { return Err(ApiError::invalid("Confirm that the statement includes all transactions through the end of the date.")); }
+    let file_id = text(body, "statement_file_id")?;
+    let month = text(body, "statement_month")?;
+    let candidates = statement_months(db, p, account).await?;
+    let candidate = candidates["data"].as_array().unwrap().iter().find(|v| v["file_id"] == file_id && v["month"] == month)
+        .ok_or_else(|| ApiError::invalid("Statement balance is unavailable for this account."))?;
+    let date_text = body["statement_date"].as_str().unwrap_or(text(candidate, "last_date")?);
+    let daily = candidate["daily_balances"].as_array().unwrap().iter()
+        .find(|day| day["date"] == date_text)
+        .ok_or_else(|| ApiError::invalid("Statement balance is unavailable for this date."))?;
+    let amount = text(daily, "balance")?;
+    let date = domain::date(date_text)?;
+    let tz = timezone(db, p, account).await?;
+    let at = tz.from_local_datetime(&date.and_hms_opt(23, 59, 59).unwrap()).single()
+        .ok_or_else(|| ApiError::invalid("Statement date has an ambiguous local time."))?;
+    let existing = storage::list(db, p, "balance_checks").await?;
+    if existing.iter().any(|v| v["account_id"] == account["id"] && v["voided"] != true && v["statement_date"] == date.to_string()) {
+        return Err(ApiError::conflict("This statement balance has already been recorded."));
+    }
+    let check = json!({"amount":amount,"basis":"statement_closing","as_of":at.to_rfc3339(),"timezone":tz.to_string()});
+    let mut value = check_value(db, p, account, &check).await?;
+    value["statement_file_id"] = json!(file_id);
+    value["statement_month"] = json!(month);
+    value["statement_date"] = json!(date.to_string());
+    let saved = storage::create(db, p, "balance_checks", value).await?;
+    storage::update(db, p, account, account.clone(), "statement_balance_recorded").await?;
+    Ok(saved)
 }
 
 async fn check_value(
@@ -762,6 +818,14 @@ pub async fn statement_months(
         entries.sort_by(|a, b| (&a.0, &a.1, a.2).cmp(&(&b.0, &b.1, b.2)));
         let first_date = &entries.first().unwrap().0;
         let last_date = &entries.last().unwrap().0;
+        let mut daily: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for (date, _, _, row) in &entries {
+            // Only the final row of each date can establish that day's balance.
+            daily.insert(date.clone(), row["statement_balance"].as_str()
+                .filter(|balance| money(balance, currency).is_ok()).map(str::to_owned));
+        }
+        let daily_balances: Vec<Value> = daily.into_iter().filter_map(|(date, balance)|
+            balance.map(|balance| json!({"date":date,"balance":balance}))).collect();
         let mut opening = None;
         let mut closing = None;
         let mut balance_rows = 0;
@@ -785,7 +849,7 @@ pub async fn statement_months(
                 closing = Some(balance);
             }
         }
-        data.push(json!({"file_id":file_id,"filename":names[&file_id],"month":month,"currency":currency,"first_date":first_date,"last_date":last_date,"row_count":entries.len(),"balance_row_count":balance_rows,"opening_balance":opening.map(|v|format_money(v,currency)).transpose()?,"closing_balance":closing.map(|v|format_money(v,currency)).transpose()?,"basis":"uploaded_statement_rows"}));
+        data.push(json!({"file_id":file_id,"filename":names[&file_id],"month":month,"currency":currency,"first_date":first_date,"last_date":last_date,"row_count":entries.len(),"balance_row_count":balance_rows,"opening_balance":opening.map(|v|format_money(v,currency)).transpose()?,"closing_balance":closing.map(|v|format_money(v,currency)).transpose()?,"basis":"uploaded_statement_rows","daily_balances":daily_balances}));
     }
     data.sort_by(|a, b| {
         (b["month"].as_str(), a["filename"].as_str())
