@@ -678,6 +678,7 @@ fn normalize_bank(parsed: &ParsedFile, row: &ParsedRow, config: &Value) -> Value
     let columns = &config["columns"];
     let statement_xlsx = parsed.adapter == "bank-statement-xlsx-v1";
     let icici = parsed.adapter == "icici-bank-xls-v1";
+    let dr_cr_xls = parsed.adapter == "bank-dr-cr-xls-v1";
     let lookup = |name: &str, default: &str| -> String {
         row.at(&parsed.headers, columns[name].as_str().unwrap_or(default))
             .trim()
@@ -688,14 +689,14 @@ fn normalize_bank(parsed: &ParsedFile, row: &ParsedRow, config: &Value) -> Value
         .unwrap_or_else(|| row.at(&parsed.headers, "Currency"))
         .trim()
         .to_owned();
-    let raw_date = lookup("date", if icici { "Transaction Date" } else { "Date" });
+    let raw_date = lookup("date", if icici { "Transaction Date" } else if dr_cr_xls { "Tran Date" } else { "Date" });
     let (date, time, error) = match import_parse::date(
         &raw_date,
         parsed.adapter,
         false,
         config["date_locale"]
             .as_str()
-            .or(if statement_xlsx || icici {
+            .or(if statement_xlsx || icici || dr_cr_xls {
                 Some("DMY")
             } else {
                 None
@@ -708,7 +709,7 @@ fn normalize_bank(parsed: &ParsedFile, row: &ParsedRow, config: &Value) -> Value
         "debit",
         if icici {
             "Withdrawal Amount(INR)"
-        } else if statement_xlsx {
+        } else if dr_cr_xls { "DR" } else if statement_xlsx {
             "Withdrawals"
         } else {
             "Debit"
@@ -718,18 +719,18 @@ fn normalize_bank(parsed: &ParsedFile, row: &ParsedRow, config: &Value) -> Value
         "credit",
         if icici {
             "Deposit Amount(INR)"
-        } else if statement_xlsx {
+        } else if dr_cr_xls { "CR" } else if statement_xlsx {
             "Deposits"
         } else {
             "Credit"
         },
     );
-    let debit = if icici && domain::money(&debit, &currency).ok() == Some(0) {
+    let debit = if (icici || dr_cr_xls) && domain::money(&debit, &currency).ok() == Some(0) {
         String::new()
     } else {
         debit
     };
-    let credit = if icici && domain::money(&credit, &currency).ok() == Some(0) {
+    let credit = if (icici || dr_cr_xls) && domain::money(&credit, &currency).ok() == Some(0) {
         String::new()
     } else {
         credit
@@ -754,7 +755,7 @@ fn normalize_bank(parsed: &ParsedFile, row: &ParsedRow, config: &Value) -> Value
     if signed.is_none_or(|n| n == 0 || n == i64::MIN) {
         issues.push("invalid_amount");
     }
-    let raw_balance = lookup("balance", if icici { "Balance(INR)" } else { "Balance" });
+    let raw_balance = lookup("balance", if icici { "Balance(INR)" } else if dr_cr_xls { "BAL" } else { "Balance" });
     let statement_balance = if raw_balance.is_empty() {
         None
     } else {
@@ -762,10 +763,10 @@ fn normalize_bank(parsed: &ParsedFile, row: &ParsedRow, config: &Value) -> Value
             .ok()
             .and_then(|n| domain::format_money(n, &currency).ok())
     };
-    if (statement_xlsx || icici || !raw_balance.is_empty()) && statement_balance.is_none() {
+    if (statement_xlsx || icici || dr_cr_xls || !raw_balance.is_empty()) && statement_balance.is_none() {
         issues.push("invalid_statement_balance");
     }
-    json!({"source_kind":"bank_statement","event_type":"observation","effective_date":date,"local_time":time,"currency":currency,"amount":signed.and_then(|n|n.checked_abs()).and_then(|n|domain::format_money(n,&currency).ok()),"signed_movement":signed.and_then(|n|domain::format_money(n,&currency).ok()),"description":lookup("description",if icici { "Transaction Remarks" } else if statement_xlsx { "Particulars" } else { "Description" }),"reference":lookup("reference",if icici { "Cheque Number" } else if statement_xlsx { "Cheque Details" } else { "Reference" }),"statement_balance":statement_balance,"issues":issues,"proposed_action":"store_observation"})
+    json!({"source_kind":"bank_statement","event_type":"observation","effective_date":date,"local_time":time,"currency":currency,"amount":signed.and_then(|n|n.checked_abs()).and_then(|n|domain::format_money(n,&currency).ok()),"signed_movement":signed.and_then(|n|domain::format_money(n,&currency).ok()),"description":lookup("description",if icici { "Transaction Remarks" } else if dr_cr_xls { "PARTICULARS" } else if statement_xlsx { "Particulars" } else { "Description" }),"reference":lookup("reference",if icici { "Cheque Number" } else if dr_cr_xls { "CHQNO" } else if statement_xlsx { "Cheque Details" } else { "Reference" }),"statement_balance":statement_balance,"issues":issues,"proposed_action":"store_observation"})
 }
 pub(crate) fn normalize_again(raw: &Value, file: &Value) -> Result<Value> {
     let row = raw_row(raw)?;
@@ -783,7 +784,7 @@ pub(crate) fn normalize_again(raw: &Value, file: &Value) -> Result<Value> {
             .to_ascii_lowercase()
             .ends_with(".xls")
         {
-            "icici-bank-xls-v1"
+            if raw_headers(raw).iter().any(|h| h.trim().eq_ignore_ascii_case("Tran Date")) { "bank-dr-cr-xls-v1" } else { "icici-bank-xls-v1" }
         } else if text(file, "filename")?
             .to_ascii_lowercase()
             .ends_with(".xlsx")
@@ -1092,7 +1093,7 @@ async fn preview(
     }
     Ok((
         StatusCode::OK,
-        json!({"data":data,"page":if let Some(next)=next{json!({"next_cursor":next})}else{json!({})},"meta":{"file_id":file_id,"batch_id":id,"file_revision":file["revision"],"row_count":rows.len(),"unresolved_count":unresolved,"duplicate_candidate_count":duplicates,"totals_by_event_type":amount_totals,"warnings":file["warnings"],"coverage":"unknown","adapter":if file["filename"].as_str().unwrap_or("").to_ascii_lowercase().ends_with(".xls"){"icici-bank-xls-v1"}else if file["filename"].as_str().unwrap_or("").ends_with(".xlsx"){if file["source_kind"]=="bank_statement"{"bank-statement-xlsx-v1"}else{"money-manager-xlsx-v1"}}else{"csv-v1"}}}),
+        json!({"data":data,"page":if let Some(next)=next{json!({"next_cursor":next})}else{json!({})},"meta":{"file_id":file_id,"batch_id":id,"file_revision":file["revision"],"row_count":rows.len(),"unresolved_count":unresolved,"duplicate_candidate_count":duplicates,"totals_by_event_type":amount_totals,"warnings":file["warnings"],"coverage":"unknown","adapter":if file["filename"].as_str().unwrap_or("").to_ascii_lowercase().ends_with(".xls"){if rows.first().is_some_and(|row| raw_headers(&row["raw"]).iter().any(|h| h.trim().eq_ignore_ascii_case("Tran Date"))){"bank-dr-cr-xls-v1"}else{"icici-bank-xls-v1"}}else if file["filename"].as_str().unwrap_or("").ends_with(".xlsx"){if file["source_kind"]=="bank_statement"{"bank-statement-xlsx-v1"}else{"money-manager-xlsx-v1"}}else{"csv-v1"}}}),
     ))
 }
 async fn update_mapping(
@@ -2271,4 +2272,20 @@ mod icici_tests {
         assert_eq!(normalize_bank(&parsed, &make_row("0.00", "25.00"), &config)["signed_movement"], "25.00");
         assert!(normalize_bank(&parsed, &make_row("25.00", "5.00"), &config)["issues"].as_array().unwrap().contains(&json!("invalid_amount")));
     }
+    #[test]
+    fn debit_credit_xls_normalizes_dates_amounts_and_balance() {
+        let headers = ["SRL NO", "Tran Date", "CHQNO", "PARTICULARS", "DR", "CR", "BAL"].iter().map(|s| s.to_string()).collect();
+        let parsed = ParsedFile { headers, rows: vec![], warnings: vec![], adapter: "bank-dr-cr-xls-v1" };
+        let row = |debit: &str, credit: &str| ParsedRow { row_number: 19, cells: ["1", "02-11-2026", "123", "Example", debit, credit, "125.00"].iter().map(|s| s.to_string()).collect() };
+        let config = json!({"currency":"INR"});
+        let debit = normalize_bank(&parsed, &row("25.00", ""), &config);
+        assert_eq!(debit["effective_date"], "2026-11-02");
+        assert_eq!(debit["signed_movement"], "-25.00");
+        assert_eq!(debit["description"], "Example");
+        assert_eq!(debit["reference"], "123");
+        assert_eq!(debit["statement_balance"], "125.00");
+        assert_eq!(normalize_bank(&parsed, &row("", "25.00"), &config)["signed_movement"], "25.00");
+        assert!(normalize_bank(&parsed, &row("25.00", "5.00"), &config)["issues"].as_array().unwrap().contains(&json!("invalid_amount")));
+    }
+
 }

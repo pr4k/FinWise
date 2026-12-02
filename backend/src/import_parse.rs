@@ -328,7 +328,7 @@ pub fn bank_statement_xlsx(mut parsed: ParsedFile) -> Result<ParsedFile> {
     validate(&parsed)?;
     Ok(parsed)
 }
-pub fn parse_icici_xls(bytes: &[u8]) -> Result<ParsedFile> {
+pub fn parse_bank_xls(bytes: &[u8]) -> Result<ParsedFile> {
     let mut workbook: Xls<_> =
         calamine::open_workbook_from_rs(Cursor::new(bytes)).map_err(|_| fail("invalid_xls"))?;
     let names = workbook.sheet_names().to_owned();
@@ -353,29 +353,18 @@ pub fn parse_icici_xls(bytes: &[u8]) -> Result<ParsedFile> {
         .rows()
         .map(|row| row.iter().map(ToString::to_string).collect())
         .collect();
-    let header = all
-        .iter()
-        .position(|r| {
-            [
-                "Transaction Date",
-                "Transaction Remarks",
-                "Withdrawal Amount(INR)",
-                "Deposit Amount(INR)",
-                "Balance(INR)",
-            ]
-            .iter()
-            .all(|h| r.iter().any(|v| v.trim().eq_ignore_ascii_case(h)))
-        })
-        .ok_or_else(|| fail("unsupported_statement_layout"))?;
+    let has = |r: &Vec<String>, required: &[&str]| required.iter().all(|h| r.iter().any(|v| v.trim().eq_ignore_ascii_case(h)));
+    let (header, adapter) = all.iter().enumerate().find_map(|(i, r)| {
+        if has(r, &["Transaction Date", "Transaction Remarks", "Withdrawal Amount(INR)", "Deposit Amount(INR)", "Balance(INR)"]) {
+            Some((i, "icici-bank-xls-v1"))
+        } else if has(r, &["SRL NO", "Tran Date", "CHQNO", "PARTICULARS", "DR", "CR", "BAL"]) {
+            Some((i, "bank-dr-cr-xls-v1"))
+        } else { None }
+    }).ok_or_else(|| fail("unsupported_statement_layout"))?;
     let headers = all[header].clone();
-    let index = |name: &str| {
-        headers
-            .iter()
-            .position(|h| h.trim().eq_ignore_ascii_case(name))
-            .unwrap()
-    };
-    let date_index = index("Transaction Date");
-    let remarks_index = index("Transaction Remarks");
+    let index = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name)).unwrap();
+    let date_index = index(if adapter == "icici-bank-xls-v1" { "Transaction Date" } else { "Tran Date" });
+    let remarks_index = index(if adapter == "icici-bank-xls-v1" { "Transaction Remarks" } else { "PARTICULARS" });
     let mut rows: Vec<ParsedRow> = Vec::new();
     for (i, cells) in all.into_iter().enumerate().skip(header + 1) {
         let date = cells
@@ -415,14 +404,14 @@ pub fn parse_icici_xls(bytes: &[u8]) -> Result<ParsedFile> {
         headers,
         rows,
         warnings: vec!["statement_cover_and_totals_rows_ignored".into()],
-        adapter: "icici-bank-xls-v1",
+        adapter,
     };
     validate(&parsed)?;
     Ok(parsed)
 }
 pub fn parse(bytes: &[u8], filename: &str) -> Result<ParsedFile> {
     if filename.to_ascii_lowercase().ends_with(".xls") {
-        parse_icici_xls(bytes)
+        parse_bank_xls(bytes)
     } else if filename.to_ascii_lowercase().ends_with(".xlsx") {
         parse_xlsx(bytes)
     } else if filename.to_ascii_lowercase().ends_with(".csv") {
@@ -517,13 +506,15 @@ pub fn date(
         ));
     }
     if let Some(locale) = locale {
-        let format = match locale {
-            "DMY" => "%d/%m/%Y",
-            "MDY" => "%m/%d/%Y",
+        let formats = match locale {
+            "DMY" => ["%d/%m/%Y", "%d-%m-%Y"],
+            "MDY" => ["%m/%d/%Y", "%m-%d-%Y"],
             _ => return Err(ApiError::invalid("Unknown date locale.")),
         };
-        if let Ok(date) = NaiveDate::parse_from_str(raw, format) {
-            return Ok((date.to_string(), None));
+        for format in formats {
+            if let Ok(date) = NaiveDate::parse_from_str(raw, format) {
+                return Ok((date.to_string(), None));
+            }
         }
     }
     Err(ApiError::invalid("Date format needs mapping."))
