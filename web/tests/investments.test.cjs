@@ -240,3 +240,51 @@ test('family controls expose management for another member’s shared holding an
   assert.doesNotMatch(root.innerHTML,/investment-process-sip|investment-sip:Edit SIP/);
   assert.match(root.innerHTML,/View only/);
 });
+
+test('portfolio history carries earlier valuations forward when holdings update in different months',()=>{
+  const {context,state}=workspace();
+  state.investmentTab='overview';
+  state.investmentViewData.holdings=[
+    {id:'a',name:'A',owner_id:'u',currency:'INR',type:'investment',records:[{month:'2026-09',value:'100',net_contributions:'90',contribution:'90',withdrawal:'0'}]},
+    {id:'b',name:'B',owner_id:'u',currency:'INR',type:'investment',records:[{month:'2026-09',value:'200',net_contributions:'180',contribution:'180',withdrawal:'0'},{month:'2026-10',value:'220',net_contributions:'180',contribution:'0',withdrawal:'0'}]}
+  ];
+  let series;
+  context.analyticsView.moneyLines=(_labels,lines)=>{series=lines;return '<chart>';};
+  context.renderInvestmentTab();
+  assert.equal(series[0].values[1],'320.00');
+  assert.equal(series[1].values[1],'270.00');
+});
+
+test('tagged investment history displays all linked holdings and unlink actions',()=>{
+  const {context,state}=workspace();
+  context.payerName=()=> 'You'; context.payerId=()=> 'u'; context.categoryName=()=> 'Investment';
+  context.panel=(_title,body)=>body; context.empty=()=>'';
+  context.button=(label)=>label; context.canManageFinance=()=>true;
+  vm.runInContext(source.slice(source.indexOf('function trackedCategoryPanel('),source.indexOf('function unlinkedSubscriptionRows(')),context);
+  const transaction={id:'t',effective_date:'2026-10-01',currency:'INR',event_type:'expense',description:'Payment'};
+  const rows=[{transaction,category:{id:'c'},allocation:{amount:'100'}}];
+  const holdings=['One','Two'].map(name=>({id:name,name,records:[{linked_transaction_ids:['t']}]}));
+  const html=context.trackedCategoryPanel(rows,'Investments',state.month,holdings,true);
+  assert.match(html,/One, Two/);
+  assert.match(html,/Unlink One/);
+  assert.match(html,/Unlink Two/);
+});
+
+test('investment transaction choice requires and lists only investment categories',()=>{
+  const nodes=Object.fromEntries(['#transfer-target','#allocation-fields','#paid-by-field','#transaction-category-results','#transaction-category-hint'].map(key=>[key,{}]));
+  const form={elements:{event_type:{value:'investment'},category_id:{value:''},category_search:{value:''},destination:{},account_id:{value:'bank'}},categoryChoices:[
+    {id:'fund',kind:'expense',tracking_type:'investment',name:'Fund',path:'Fund',rootId:'fund',rootName:'Fund',depth:0},
+    {id:'food',kind:'expense',tracking_type:'regular',name:'Food',path:'Food',rootId:'food',rootName:'Food',depth:0},
+    {id:'salary',kind:'income',name:'Salary',path:'Salary',rootId:'salary',rootName:'Salary',depth:0}
+  ],querySelector:key=>nodes[key]};
+  const context={document:{querySelector:()=>form},state:{accounts:[]},option:(id,label)=>`[${id}:${label}]`,h:String,syncIncomeMemberChoices:()=>{},syncInvestmentAssignment:()=>{}};
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('function renderTransactionCategoryGrid('),source.indexOf('function quickPanel(')),context);
+  vm.runInContext(source.slice(source.indexOf('function updateCategories()'),source.indexOf('function updateDescriptionSuggestions(')),context);
+  context.updateCategories();
+  assert.equal(form.elements.category_id.required,true);
+  assert.match(form.elements.category_id.innerHTML,/Fund/);
+  assert.doesNotMatch(form.elements.category_id.innerHTML,/Food|Salary/);
+  assert.match(nodes['#transaction-category-results'].innerHTML,/Fund/);
+  assert.doesNotMatch(nodes['#transaction-category-results'].innerHTML,/Food|Uncategorized/);
+});
