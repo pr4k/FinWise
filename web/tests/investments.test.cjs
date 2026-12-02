@@ -322,3 +322,17 @@ test('holdings outside the selected family scope remain findable without enterin
   context.renderInvestmentTab();
   assert.match(root.innerHTML,/0 of 0 INR holdings valued/);
 });
+
+test('out-of-scope holdings display recorded valuations without adding them to family totals',()=>{
+  const {context,state,root}=workspace();
+  state.scope='family'; state.investmentTab='holdings';
+  state.investmentViewData.holdings=[
+    {id:'a',name:'Private fund',visibility:'private',owner_id:'u',currency:'INR',type:'investment',records:[{month:'2026-09',value:'45678.00',net_contributions:'40000.00',gain_loss:'5678.00',contribution:'40000',withdrawal:'0',valuation_date:'2026-09-30'}]},
+    {id:'b',name:'Unvalued fund',visibility:'private',owner_id:'u',currency:'INR',type:'investment',records:[]}
+  ];
+  context.renderInvestmentTab();
+  assert.match(root.innerHTML,/Private fund[\s\S]*40000\.00[\s\S]*45678\.00[\s\S]*5678\.00[\s\S]*2026-09-30/);
+  assert.match(root.innerHTML,/Unvalued fund[\s\S]*Missing value/);
+  state.investmentTab='overview'; context.renderInvestmentTab();
+  assert.match(root.innerHTML,/0 of 0 INR holdings valued/);
+});
