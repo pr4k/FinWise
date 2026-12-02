@@ -2002,7 +2002,7 @@ pub async fn route(
             api::revision(headers, body, &before)?;
             let transaction = storage::get(db, p, "transactions", transaction_id).await?;
             let currency = text(&before, "currency")?;
-            let field = if transaction["event_type"] == "expense" { "contribution" } else { "withdrawal" };
+            let field = if crate::classification::credit(&transaction) { "withdrawal" } else { "contribution" };
             let amount = positive(&transaction, "amount", currency)?;
             let mut after = before.clone();
             let record = after["records"].as_array_mut().into_iter().flatten().find(|record| record["linked_transaction_ids"].as_array().is_some_and(|ids| ids.iter().any(|value| value.as_str() == Some(transaction_id)))).ok_or_else(ApiError::missing)?;

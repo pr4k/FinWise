@@ -20,6 +20,7 @@ function workspace() {
   };
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf("const familyControlsEnabled ="),source.indexOf("const accountOptions =")),context);
+  vm.runInContext(source.slice(source.indexOf('function investmentAllocationTotal('),source.indexOf('function trackedCategoryPanel(')),context);
   vm.runInContext(source.slice(source.indexOf('function investmentSnapshot('),source.indexOf('function updateLinkedInvestmentView(')),context);
   return {context,state,calls,root};
 }
@@ -119,7 +120,7 @@ test('tagged investment table identifies the payer',()=>{
   context.categoryName=()=> 'Investing';
   context.panel=(title,body)=>title+body;
   context.table=(headers,rows)=>JSON.stringify({headers,rows});
-  vm.runInContext(source.slice(source.indexOf('function trackedCategoryPanel('),source.indexOf('function unlinkedSubscriptionRows(')),context);
+  vm.runInContext(source.slice(source.indexOf('function investmentAllocationTotal('),source.indexOf('function unlinkedSubscriptionRows(')),context);
   const row={transaction:{effective_date:'2026-10-03',event_type:'expense',currency:'INR',description:'Payment'},category:{id:'invest'},allocation:{amount:'25000.00'}};
   const html=context.trackedCategoryPanel([row],'Tagged',state.month,null,true);
   assert.match(html,/Paid by/);
@@ -260,8 +261,8 @@ test('tagged investment history displays all linked holdings and unlink actions'
   context.payerName=()=> 'You'; context.payerId=()=> 'u'; context.categoryName=()=> 'Investment';
   context.panel=(_title,body)=>body; context.empty=()=>'';
   context.button=(label)=>label; context.canManageFinance=()=>true;
-  vm.runInContext(source.slice(source.indexOf('function trackedCategoryPanel('),source.indexOf('function unlinkedSubscriptionRows(')),context);
-  const transaction={id:'t',effective_date:'2026-10-01',currency:'INR',event_type:'expense',description:'Payment'};
+  vm.runInContext(source.slice(source.indexOf('function investmentAllocationTotal('),source.indexOf('function unlinkedSubscriptionRows(')),context);
+  const transaction={id:'t',effective_date:'2026-10-01',currency:'INR',event_type:'expense',description:'Payment',amount:'100',allocations:[{category_id:'c',amount:'100',transaction_type:'investment'}]};
   const rows=[{transaction,category:{id:'c'},allocation:{amount:'100'}}];
   const holdings=['One','Two'].map(name=>({id:name,name,records:[{linked_transaction_ids:['t']}]}));
   const html=context.trackedCategoryPanel(rows,'Investments',state.month,holdings,true);
@@ -287,4 +288,24 @@ test('investment transaction choice requires and lists only investment categorie
   assert.doesNotMatch(form.elements.category_id.innerHTML,/Food|Salary/);
   assert.match(nodes['#transaction-category-results'].innerHTML,/Fund/);
   assert.doesNotMatch(nodes['#transaction-category-results'].innerHTML,/Food|Uncategorized/);
+});
+
+test('remaining investment amount includes trade evidence and legacy split allocations',()=>{
+  const {context}=workspace();
+  vm.runInContext(source.slice(source.indexOf('function investmentAllocationTotal('),source.indexOf('function trackedCategoryPanel(')),context);
+  const tx={id:'t',currency:'INR',amount:'150.00',allocations:[{amount:'100.00',transaction_type:'investment'},{amount:'50.00',transaction_type:'expense'}]};
+  assert.equal(context.investmentUnallocated([{records:[{linked_transaction_ids:['t'],linked_allocations:[{transaction_id:'t',amount:'30.00'}]}],events:[{funding_allocations:[{transaction_id:'t',amount:'20.00'}]}]}],tx),'50.00');
+  assert.equal(context.investmentUnallocated([{records:[{linked_transaction_ids:['t']}]}],tx),'0.00');
+});
+
+test('activity uses historical transactions while keeping private linked holdings visible',()=>{
+  const {context,state,root}=workspace();
+  state.scope='family'; state.investmentTab='activity';
+  const tx={id:'old',currency:'INR',event_type:'expense',effective_date:'2026-09-01',description:'Earlier payment',amount:'100',allocations:[{amount:'100',transaction_type:'investment',scope:'family',category_id:'c'}]};
+  state.investmentViewData.activityHistory=[tx];
+  state.investmentViewData.holdings=[{id:'private',name:'Private fund',owner_id:'u',visibility:'private',type:'investment',currency:'INR',records:[{month:'2026-09',linked_transaction_ids:['old'],linked_allocations:[{transaction_id:'old',amount:'100'}]}]}];
+  context.trackedCategoryRows=transactions=>transactions.map(transaction=>({transaction,allocation:transaction.allocations[0],category:{id:'c'}}));
+  context.trackedCategoryPanel=(rows,_title,_month,holdings)=>rows.map(row=>row.transaction.description).join('')+holdings.map(holding=>holding.name).join('');
+  context.renderInvestmentTab();
+  assert.match(root.innerHTML,/Earlier paymentPrivate fund/);
 });
