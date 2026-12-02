@@ -309,3 +309,16 @@ test('activity uses historical transactions while keeping private linked holding
   context.renderInvestmentTab();
   assert.match(root.innerHTML,/Earlier paymentPrivate fund/);
 });
+
+test('holdings outside the selected family scope remain findable without entering the scoped portfolio',()=>{
+  const {context,state,root}=workspace();
+  state.scope='family'; state.investmentTab='holdings';
+  state.investmentViewData.holdings=[{id:'private',name:'New private holding',visibility:'private',owner_id:'u',currency:'INR',type:'investment',records:[]}];
+  context.renderInvestmentTab();
+  assert.match(root.innerHTML,/Other accessible holdings/);
+  assert.match(root.innerHTML,/New private holding/);
+  assert.match(root.innerHTML,/outside the selected scope/);
+  state.investmentTab='overview';
+  context.renderInvestmentTab();
+  assert.match(root.innerHTML,/0 of 0 INR holdings valued/);
+});
