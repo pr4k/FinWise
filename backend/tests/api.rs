@@ -8206,6 +8206,15 @@ async fn emi_terms_are_reachable_and_persist_through_http() {
     let listed = client.call("GET", "emi-terms", json!({}), None, None).await;
     assert_eq!(listed.0, StatusCode::OK, "{}", listed.1);
     assert_eq!(listed.1["data"][0]["principal"], terms["principal"]);
+    let mut confirmed = terms.clone(); confirmed["confirmed_paid_months"] = json!(["2026-01", "2026-02"]);
+    let updated = client.call("PUT", &path, confirmed, None, None).await;
+    assert_eq!(updated.0, StatusCode::OK, "{}", updated.1);
+    let preserved = client.call("PUT", &path, terms.clone(), None, None).await;
+    assert_eq!(preserved.1["confirmed_paid_months"], json!(["2026-01", "2026-02"]));
+    let mut bad_month = terms.clone(); bad_month["confirmed_paid_months"] = json!(["2026-13"]);
+    assert_eq!(client.call("PUT", &path, bad_month, None, None).await.0, StatusCode::BAD_REQUEST);
+    let mut duplicate = terms.clone(); duplicate["confirmed_paid_months"] = json!(["2026-01", "2026-01"]);
+    assert_eq!(client.call("PUT", &path, duplicate, None, None).await.0, StatusCode::BAD_REQUEST);
     let invalid = client.call("PUT", &path, json!({"principal":"100000.00","annual_rate":"10","monthly_payment":"100.00","start_date":"2026-01-05","currency":"INR"}), None, None).await;
     assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
     assert_eq!(client.call("GET", "recurring-transactions", json!({}), None, None).await.0, StatusCode::OK);

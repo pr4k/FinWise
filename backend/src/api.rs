@@ -653,7 +653,7 @@ pub(crate) async fn route(
             ok(json!({"data":data,"page":{},"meta":{}}))
         }
         ("PUT", ["emi-terms", category_id]) => {
-            allowed_body(body, &["principal", "annual_rate", "monthly_payment", "start_date", "currency"])?;
+            allowed_body(body, &["principal", "annual_rate", "monthly_payment", "start_date", "currency", "confirmed_paid_months"])?;
             let category = storage::get(db, p, "categories", category_id).await?;
             if !storage::can_manage(db, p, &category).await? { return Err(ApiError::forbidden()); }
             if category["tracking_type"] != "emi" { return Err(ApiError::invalid("Select an EMI category first.")); }
@@ -666,6 +666,24 @@ pub(crate) async fn route(
             }
             domain::date(text(body, "start_date")?)?;
             let mut value = body.clone(); value["category_id"] = json!(category_id);
+            if body.get("confirmed_paid_months").is_none() {
+                let previous: Option<String> = sqlx::query_scalar("SELECT document FROM emi_terms WHERE household_id=? AND user_id=? AND category_id=?")
+                    .bind(&p.household_id).bind(&p.user_id).bind(category_id).fetch_optional(&mut *db).await?;
+                if let Some(previous) = previous {
+                    let previous: Value = serde_json::from_str(&previous).map_err(|_| ApiError::invalid("Invalid EMI terms."))?;
+                    if previous["confirmed_paid_months"].is_array() { value["confirmed_paid_months"] = previous["confirmed_paid_months"].clone(); }
+                }
+            }
+            if let Some(months) = value.get("confirmed_paid_months") {
+                let months = months.as_array().filter(|months| months.len() <= 600).ok_or_else(|| ApiError::invalid("Confirmed months must be a list of at most 600 months."))?;
+                let mut seen = std::collections::HashSet::new();
+                for month in months {
+                    let month = month.as_str().ok_or_else(|| ApiError::invalid("Invalid confirmed payment month."))?;
+                    if month.len() != 7 || domain::date(&format!("{month}-01")).is_err() || month < &text(body, "start_date")?[..7] || !seen.insert(month) {
+                        return Err(ApiError::invalid("Confirmed payment months must be unique valid months on or after the first payment month."));
+                    }
+                }
+            }
             sqlx::query("INSERT INTO emi_terms(household_id,user_id,category_id,document) VALUES(?,?,?,?) ON CONFLICT(household_id,user_id,category_id) DO UPDATE SET document=excluded.document")
                 .bind(&p.household_id).bind(&p.user_id).bind(category_id).bind(value.to_string()).execute(&mut *db).await?;
             storage::audit(db, p, category_id, "emi_terms_saved", None, Some(&value)).await?;

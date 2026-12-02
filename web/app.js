@@ -981,6 +981,19 @@ function emiEditor(categoryId) {
     field('Currency',input('currency',terms.currency||state.me.household.base_currency,'pattern="[A-Z]{3}" maxlength="3"'))+
     '<p class="helper">Use the original principal and first payment date. Payments recorded in this category from that date are included. One category represents one loan.</p>','emi-form');
 }
+function emiMissingEditor(categoryId) {
+  const loan=(state.emiTerms||[]).find(item=>item.category_id===categoryId);
+  if(!loan)throw new Error('Set up the EMI terms first.');
+  const result=window.finwiseEmi.schedule(loan,state.emiTransactions||[],householdDate());
+  const missing=result.rows.filter(row=>row.status==='missing'||row.status==='confirmed');
+  if(!missing.length)throw new Error('There are no missing past EMI months to confirm.');
+  const months=missing.map(row=>`<label class="confirm-line"><input type="checkbox" name="confirmed_month" value="${h(row.month)}" ${row.status==='confirmed'?'checked':''}> ${h(row.month)} · ${amount(loan.monthly_payment,loan.currency)} planned</label>`).join('');
+  editor(`Missing payments · ${categoryName(categoryId)}`,`<input type="hidden" name="category_id" value="${h(categoryId)}"><p>Have you already paid these missing installments? Select the months you have paid. Each selected month uses the planned payment to estimate principal repaid.</p><label class="confirm-line"><input type="checkbox" id="emi-select-missing"> Select all missing months</label><div class="emi-missing-months">${months}</div><p class="helper">No transactions or account debits are created. Recorded payments take precedence if imported later. You can change these selections at any time.</p>`,'emi-missing-form','Save payment confirmations');
+  const form=dialog.querySelector('#emi-missing-form');
+  form.emiLoan=loan;
+  form.editableMonths=missing.map(row=>row.month);
+  form.querySelector('#emi-select-missing').addEventListener('change',event=>form.querySelectorAll('[name="confirmed_month"]').forEach(control=>{control.checked=event.target.checked;}));
+}
 function renderEmiSection(transactions,terms) {
   const categories=state.categories.filter(c=>c.tracking_type==='emi'&&!c.archived);
   const cards=categories.map(category=>{
@@ -988,8 +1001,8 @@ function renderEmiSection(transactions,terms) {
     if(!loan)return `<article class="panel recurring-card"><h3>${h(categoryName(category.id))}</h3><p>Set up loan terms to see the schedule.</p>${button('Set up EMI','emi-edit',`data-id="${h(category.id)}"`)}</article>`;
     const result=window.finwiseEmi.schedule(loan,transactions,householdDate());
     const percent=result.progress===100?'100':String(Math.min(99.9,Math.round(result.progress*10)/10));
-    const rows=result.rows.map(row=>`<tr><td>${h(row.month)}</td><td>${row.actual?'Recorded':'Projected'}</td><td>${amount(row.payment,loan.currency)}</td><td>${amount(row.interest,loan.currency)}</td><td>${amount(row.balance,loan.currency)}</td></tr>`).join('');
-    return `<article class="panel recurring-card"><h3>${h(categoryName(category.id))}</h3><div class="emi-progress"><div class="emi-progress-heading"><span>Estimated principal repaid</span><strong>${percent}% complete</strong></div><progress max="100" value="${percent}" aria-label="Estimated principal repaid for ${h(categoryName(category.id))}">${percent}%</progress><small>${amount(result.repaid,loan.currency)} of ${amount(loan.principal,loan.currency)} principal</small></div><p>Paid ${amount(result.paid,loan.currency)} · Estimated principal remaining ${amount(result.remaining,loan.currency)} · ${result.rows.filter(row=>!row.actual).length}${result.incomplete?'+':''} projected payments left</p><p class="helper">${h(loan.annual_rate)}% annual interest · ${amount(loan.monthly_payment,loan.currency)} planned monthly · ${h(loan.currency)}</p>${button('Edit EMI terms','emi-edit',`data-id="${h(category.id)}"`)}<details><summary>EMI schedule</summary><p class="helper">Monthly reducing balance estimate. Recorded category allocations are used through the latest due date; future payments are projections. Missing past payments accrue interest. Fees, rate changes and payment-day interest are not included.${result.incomplete?' The balance is not repaid within 600 months.':''}</p><div class="table-scroll"><table class="live-table"><thead><tr><th>Month</th><th>Status</th><th>Payment</th><th>Interest</th><th>Balance</th></tr></thead><tbody>${rows}</tbody></table></div></details></article>`;
+    const rows=result.rows.map(row=>`<tr><td>${h(row.month)}</td><td>${({recorded:'Recorded',confirmed:'Confirmed paid',missing:'Missing',projected:'Projected'})[row.status]}</td><td>${amount(row.payment,loan.currency)}</td><td>${amount(row.interest,loan.currency)}</td><td>${amount(row.balance,loan.currency)}</td></tr>`).join('');
+    return `<article class="panel recurring-card"><h3>${h(categoryName(category.id))}</h3><div class="emi-progress"><div class="emi-progress-heading"><span>Estimated principal repaid</span><strong>${percent}% complete</strong></div><progress max="100" value="${percent}" aria-label="Estimated principal repaid for ${h(categoryName(category.id))}">${percent}%</progress><small>${amount(result.repaid,loan.currency)} of ${amount(loan.principal,loan.currency)} principal</small></div><p>Paid ${amount(result.paid,loan.currency)}${result.confirmedPaid?` (${amount(result.recordedPaid,loan.currency)} recorded + ${amount(result.confirmedPaid,loan.currency)} confirmed)` : ''} · Estimated principal remaining ${amount(result.remaining,loan.currency)} · ${result.rows.filter(row=>!row.actual).length}${result.incomplete?'+':''} projected payments left</p><p class="helper">${h(loan.annual_rate)}% annual interest · ${amount(loan.monthly_payment,loan.currency)} planned monthly · ${h(loan.currency)}</p>${result.rows.some(row=>row.status==='missing'||row.status==='confirmed')?button('Confirm missing payments','emi-missing',`data-id="${h(category.id)}"`):''}${button('Edit EMI terms','emi-edit',`data-id="${h(category.id)}"`)}<details><summary>EMI schedule</summary><p class="helper">Monthly reducing balance estimate. Recorded category allocations are used through the latest due date; future payments are projections. Confirmed missing months use the planned payment; recorded payments take precedence. Unconfirmed missing payments accrue interest. Fees, rate changes and payment-day interest are not included.${result.incomplete?' The balance is not repaid within 600 months.':''}</p><div class="table-scroll"><table class="live-table"><thead><tr><th>Month</th><th>Status</th><th>Payment</th><th>Interest</th><th>Balance</th></tr></thead><tbody>${rows}</tbody></table></div></details></article>`;
   }).join('');
   return `<section class="emi-section"><h2>EMIs</h2><p class="helper">Track one loan per EMI category. Configure a category to get started.</p>${cards||'<p>No EMI categories yet. Set a category’s behavior to EMI in Categories.</p>'}</section>`;
 }
@@ -1016,6 +1029,7 @@ const views = {
   async recurring() {
     const [{data},taggedTransactions,emiTerms]=await Promise.all([api.request('recurring-transactions'),state.categories.some(c=>['subscription','emi'].includes(c.tracking_type))?api.collection('transactions'):Promise.resolve({data:[]}),api.request('emi-terms')]);
     state.emiTerms=emiTerms.data;
+    state.emiTransactions=taggedTransactions.data;
     const emiSection=renderEmiSection(taggedTransactions.data,emiTerms.data);
     const categoryRows=unlinkedSubscriptionRows(taggedTransactions.data,data);
     state.referenceRecurring={data,categoryRows};
@@ -2439,7 +2453,7 @@ const actions = {
   'skip-plan':async el=>{const item=state.plannedItems.find(v=>v.id===el.dataset.id);if(!item)return;await api.request(`planned-items/${id(item.id)}`,{method:'PATCH',revision:item.revision,body:{status:item.status==='skipped'?'planned':'skipped'}});notify('Commitment updated.');await renderRoute();},
   'toggle-plan':async el=>{const item=state.plannedItems.find(v=>v.id===el.dataset.id);if(!item)return;await api.request(`planned-items/${id(item.id)}`,{method:'PATCH',revision:item.revision,body:{status:item.status==='planned'?'done':'planned'}});notify('Plan status updated.');await renderRoute();},
   'delete-plan':async el=>{const item=state.plannedItems.find(v=>v.id===el.dataset.id);if(!item||!window.confirm(`Remove the plan for ${item.title}?`))return;await api.request(`planned-items/${id(item.id)}`,{method:'DELETE',revision:item.revision,body:{}});notify('Plan removed.');await renderRoute();},
-  'emi-edit':el=>emiEditor(el.dataset.id),
+  'emi-edit':el=>emiEditor(el.dataset.id), 'emi-missing':el=>emiMissingEditor(el.dataset.id),
   'recurring-filter':el=>{state.recurringFilter=el.dataset.filter;renderRoute();},
   'subscription-link':el=>subscriptionLinkEditor(el.dataset.id||'',el.dataset.key||''),
   'recurring-status':async el=>{const field=el.dataset.field,value=el.dataset.value==='true';if(!['subscription','ignored'].includes(field))return;await api.request(`recurring-transactions/${id(el.dataset.key)}`,{method:'PUT',body:{[field]:value}});notify(field==='ignored'?(value?'Pattern ignored.':'Pattern restored to review.'):(value?'Marked as subscription.':'Subscription tag removed.'));await renderRoute();},
@@ -2647,8 +2661,15 @@ document.addEventListener('submit',async event=>{
   const formData=new FormData(form);
   const data=Object.fromEntries(formData);
   try {
+    if(form.id==='emi-missing-form') {
+      const loan=form.emiLoan;
+      const retained=(loan.confirmed_paid_months||[]).filter(month=>!form.editableMonths.includes(month));
+      const confirmed_paid_months=[...new Set([...retained,...formData.getAll('confirmed_month')])].sort();
+      await api.request(`emi-terms/${id(data.category_id)}`,{method:'PUT',body:{principal:loan.principal,annual_rate:loan.annual_rate,monthly_payment:loan.monthly_payment,start_date:loan.start_date,currency:loan.currency,confirmed_paid_months}});
+      dialog.close();notify('Payment confirmations saved. EMI progress updated.');await renderRoute();return;
+    }
     if(form.id==='emi-form') {
-      await api.request(`emi-terms/${id(data.category_id)}`,{method:'PUT',body:{principal:data.principal,annual_rate:data.annual_rate,monthly_payment:data.monthly_payment,start_date:data.start_date,currency:data.currency}});
+      await api.request(`emi-terms/${id(data.category_id)}`,{method:'PUT',body:{principal:data.principal,annual_rate:data.annual_rate,monthly_payment:data.monthly_payment,start_date:data.start_date,currency:data.currency,confirmed_paid_months:((state.emiTerms||[]).find(loan=>loan.category_id===data.category_id)?.confirmed_paid_months||[]).filter(month=>month>=data.start_date.slice(0,7))}});
       dialog.close();notify('EMI terms saved.');await renderRoute();return;
     }
     if(form.id==='paid-purchase-form') {await paidOnBehalfEditor(await api.request(`transactions/${id(data.transaction_id)}`));return;}

@@ -24,3 +24,19 @@ test('progress reaches 100% only after the principal is repaid',()=>{
   assert.equal(schedule(terms,[],'2026-01-31').progress,0);
   assert.equal(schedule(terms,[payment('1000')],'2026-01-31').progress,100);
 });
+
+test('confirmed missing months contribute to repayment and recorded payments take precedence',()=>{
+  const terms={category_id:'loan',currency:'INR',principal:'1000',annual_rate:'0',monthly_payment:'200',start_date:'2026-01-05',confirmed_paid_months:['2026-01','2026-02','2026-04']};
+  const transactions=[{event_type:'expense',currency:'INR',effective_date:'2026-02-05',allocations:[{category_id:'loan',amount:'150'}]}];
+  const result=schedule(terms,transactions,'2026-03-31');
+  assert.equal(result.paid,350); assert.equal(result.recordedPaid,150); assert.equal(result.confirmedPaid,200);
+  assert.equal(result.remaining,650); assert.equal(result.progress,35);
+  assert.deepEqual(result.rows.slice(0,4).map(row=>row.status),['confirmed','recorded','missing','projected']);
+  assert.equal(schedule({...terms,confirmed_paid_months:[]},transactions,'2026-03-31').progress,15);
+});
+
+test('a future or not yet due month cannot be counted as confirmed paid',()=>{
+  const terms={category_id:'loan',currency:'INR',principal:'1000',annual_rate:'0',monthly_payment:'200',start_date:'2026-01-15',confirmed_paid_months:['2026-01']};
+  const result=schedule(terms,[],'2026-01-10');
+  assert.equal(result.paid,0);assert.equal(result.progress,0);assert.equal(result.rows[0].status,'projected');
+});
