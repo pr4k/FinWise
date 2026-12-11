@@ -92,7 +92,10 @@
   function mount(host, transactions, accounts, categories) {
     const name=(list,id,fallback)=>list.find(item=>item.id===id)?.name || fallback;
     rows=transactions.map((t,index)=>{
-      const parts={type:[(t.event_type||'').replaceAll('_',' ')],category:unique((t.allocations||[]).map(a=>name(categories,a.category_id,'Uncategorized'))),account:unique((t.movements||[]).map(m=>name(accounts,m.account_id,'Unknown account'))),scope:unique((t.allocations||[]).map(a=>a.scope)),currency:[t.currency||'']};
+      const fallbackType=t.event_type==='investment_withdrawal'?'investment':t.event_type;
+      const classification=t.classification?.transaction_type;
+      const types=[classification,...(t.allocations||[]).map(a=>a.transaction_type||classification||(categories.find(c=>c.id===a.category_id)?.tracking_type==='investment'?'investment':fallbackType))];
+      const parts={type:unique((types.some(Boolean)?types:[fallbackType]).map(type=>(type||'').replaceAll('_',' '))),category:unique((t.allocations||[]).map(a=>name(categories,a.category_id,'Uncategorized'))),account:unique((t.movements||[]).map(m=>name(accounts,m.account_id,'Unknown account'))),scope:unique((t.allocations||[]).map(a=>a.scope)),currency:[t.currency||'']};
       return {id:t.id,index,date:t.effective_date||'',description:t.description||'Untitled',type:parts.type.join(', '),category:parts.category.join(', '),account:parts.account.join(', '),scope:parts.scope.join(', '),amount:t.amount??'',currency:t.currency||'',parts};
     });
     page=0;
