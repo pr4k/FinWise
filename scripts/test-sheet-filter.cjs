@@ -10,7 +10,7 @@ function element(selector) {
 const host={innerHTML:'',querySelector:element,querySelectorAll(selector){return selector==='[data-sheet-multi="type"]:checked'?[{value:'investment'}]:[];},addEventListener(type,handler){(handlers[type]??=[]).push(handler);}};
 const context={window:{},document:{},URL,Blob,console};
 vm.runInNewContext(fs.readFileSync('web/sheet-view.js','utf8'),context);
-const tx=(id,event_type,classification,allocations=[])=>({id,event_type,classification,allocations,movements:[],effective_date:'2026-01-01',description:id,amount:'10',currency:'INR'});
+const tx=(id,event_type,classification,allocations=[])=>({id,event_type,classification,allocations,movements:[],effective_date:id==='withdrawal'?'2026-11-30':'2026-12-11',description:id,amount:'10',currency:'INR'});
 context.window.finwiseSheet.mount(host,[
   tx('classified','expense',{transaction_type:'investment'}),
   tx('split','expense',{transaction_type:'expense'},[{transaction_type:'investment'},{transaction_type:'expense'}]),
@@ -22,7 +22,12 @@ context.window.finwiseSheet.mount(host,[
 assert.match(host.innerHTML,/data-sheet-multi="type" value="investment"/);
 handlers.change[0]({target:{dataset:{sheetMulti:'type'},matches:()=>false}});
 const body=element('tbody').innerHTML;
-for(const id of ['classified','split','legacy','withdrawal'])assert.match(body,new RegExp(`data-id="${id}"`));
-for(const id of ['ordinary','override'])assert.doesNotMatch(body,new RegExp(`data-id="${id}"`));
+for(const id of ['classified','split','legacy','withdrawal','override'])assert.match(body,new RegExp(`data-id="${id}"`));
+for(const id of ['ordinary'])assert.doesNotMatch(body,new RegExp(`data-id="${id}"`));
+assert.equal(element('[data-sheet-count]').textContent,'5 of 6 transactions');
+handlers.input[0]({target:{dataset:{sheetFilter:'from'},value:'2026-12-01'}});
+handlers.input[0]({target:{dataset:{sheetFilter:'to'},value:'2026-12-12'}});
 assert.equal(element('[data-sheet-count]').textContent,'4 of 6 transactions');
+assert.match(element('tbody').innerHTML,/data-id="override"/);
+assert.doesNotMatch(element('tbody').innerHTML,/data-id="withdrawal"/);
 console.log('Data explorer investment type filter passed.');
